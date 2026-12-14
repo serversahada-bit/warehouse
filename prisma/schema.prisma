@@ -1,0 +1,354 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================================
+// Great Warehouse (WMS) — terintegrasi dengan database POS.
+// Master produk & stok ada di POS (tabel products, warehouse_stock,
+// inventory_adjustments). Tabel di sini hanya menyimpan data milik WMS:
+// request, RTS, staging order (Data Rekap), resi, dan histori cetak.
+// =====================================================================
+
+enum Role {
+  ADMIN_WH // Leader Warehouse (Danu)
+  ADMIN_OPS // Requester (Erma)
+  ADMIN_RESI // Operator resi (Intan)
+}
+
+enum RequestTipe {
+  INBOUND
+  OUTBOUND
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  PARTIALLY_APPROVED
+  REJECTED
+}
+
+enum KondisiRts {
+  GOOD
+  BAD
+}
+
+enum MovementJenis {
+  INBOUND
+  OUTBOUND
+  RTS_GOOD
+  RTS_BAD
+}
+
+enum MatchStatus {
+  WAITING_AWB
+  MATCHED
+  SKIPPED
+}
+
+enum UploadItemStatus {
+  MATCHED
+  UNMATCHED
+  UPLOAD_FAILED
+}
+
+enum PrintStatus {
+  NOT_PRINTED
+  PRINTED
+  REPRINTED
+}
+
+enum PrintEventType {
+  FIRST_PRINT
+  REPRINT
+}
+
+enum SyncStatus {
+  NONE
+  SYNCED
+  FAILED
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  username  String   @unique @db.VarChar(50)
+  name      String   @db.VarChar(100)
+  password  String   @db.VarChar(100)
+  role      Role
+  aktif     Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  requests      StockRequest[]  @relation("RequestedBy")
+  confirmations StockRequest[]  @relation("ConfirmedBy")
+  retur         ReturRts[]      @relation("RtsCreatedBy")
+  returConfirm  ReturRts[]      @relation("RtsConfirmedBy")
+  movements     StockMovement[]
+  batches       OrderBatch[]
+  uploads       ResiUpload[]
+  resiFiles     ResiFile[]
+  printEvents   PrintEvent[]
+  printJobs     PrintJob[]
+}
+
+// ---------------- Stok (perubahan ditulis ke POS) ----------------
+
+model StockRequest {
+  id            Int           @id @default(autoincrement())
+  kode          String        @unique @db.VarChar(40)
+  tipe          RequestTipe
+  itemType      String        @default("product") @db.VarChar(10) // product (products) | gift (gifts / hadiah)
+  productId     Int // products.id di POS, atau gifts.id kalau itemType = gift
+  productSku    String        @db.VarChar(100)
+  productName   String        @db.VarChar(150)
+  productCode   String?       @db.VarChar(100)
+  qtyRequest    Int
+  qtyApproved   Int?
+  stockBefore   Int?
+  stockAfter    Int?
+  resiNopol     String?       @db.VarChar(100)
+  catatan       String?       @db.Text
+  catatanWh     String?       @db.Text
+  rejectReason  String?       @db.Text
+  status        RequestStatus @default(PENDING)
+  requestedById Int
+  requestedAt   DateTime      @default(now())
+  confirmedById Int?
+  confirmedAt   DateTime?
+  tanggalProses DateTime?     @db.Date
+  posAdjustmentId Int?
+
+  requestedBy User  @relation("RequestedBy", fields: [requestedById], references: [id])
+  confirmedBy User? @relation("ConfirmedBy", fields: [confirmedById], references: [id])
+
+  @@index([tipe, status])
+  @@index([requestedById])
+}
+
+// Inbound RTS: input Admin WH -> PENDING -> Approval.
+// APPROVED = produk bagus -> good stock POS, REJECTED = produk rusak -> bad stock POS.
+model ReturRts {
+  id            Int           @id @default(autoincrement())
+  kode          String        @unique @db.VarChar(40)
+  itemType      String        @default("product") @db.VarChar(10) // product | gift
+  productId     Int // products.id, atau gifts.id kalau itemType = gift
+  productSku    String        @db.VarChar(100)
+  productName   String        @db.VarChar(150)
+  productCode   String?       @db.VarChar(100)
+  qty           Int
+  qtyApproved   Int?
+  kondisi       KondisiRts?
+  status        RequestStatus @default(PENDING)
+  noResi        String?       @db.VarChar(100)
+  stagedOrderId Int?
+  stockBefore   Int?
+  stockAfter    Int?
+  tanggal       DateTime      @db.Date
+  keterangan    String?       @db.Text
+  catatanWh     String?       @db.Text
+  createdById   Int
+  createdAt     DateTime      @default(now())
+  confirmedById Int?
+  confirmedAt   DateTime?
+  tanggalProses DateTime?     @db.Date
+  posAdjustmentId Int?
+
+  createdBy   User         @relation("RtsCreatedBy", fields: [createdById], references: [id])
+  confirmedBy User?        @relation("RtsConfirmedBy", fields: [confirmedById], references: [id])
+  stagedOrder StagedOrder? @relation(fields: [stagedOrderId], references: [id])
+
+  @@index([status])
+}
+
+// Audit lengkap tiap perubahan stok yang dilakukan WMS (POS juga dicatat di inventory_adjustments)
+model StockMovement {
+  id          Int           @id @default(autoincrement())
+  itemType    String        @default("product") @db.VarChar(10) // product | gift
+  productId   Int
+  productSku  String        @db.VarChar(100)
+  productName String        @db.VarChar(150)
+  warehouseId Int
+  jenis       MovementJenis
+  stockType   String        @db.VarChar(10) // good | bad
+  qtyChange   Int
+  qtyBefore   Int
+  qtyAfter    Int
+  refKode     String        @db.VarChar(60)
+  keterangan  String?       @db.Text
+  userId      Int
+  posAdjustmentId Int?
+  createdAt   DateTime      @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([refKode, stockType]) // satu dokumen hanya bisa mengubah stok sekali per jenis stok
+  @@index([productId, createdAt])
+}
+
+// ---------------- Generate Order (staging dari POS) ----------------
+
+model OrderBatch {
+  id          Int      @id @default(autoincrement())
+  kode        String   @unique @db.VarChar(30)
+  sumber      String   @db.VarChar(10) // MANUAL | AUTO
+  createdById Int?
+  createdAt   DateTime @default(now())
+
+  createdBy User?         @relation(fields: [createdById], references: [id])
+  orders    StagedOrder[]
+}
+
+model StagedOrder {
+  id             Int         @id @default(autoincrement())
+  source         String      @db.VarChar(10) // CSO (orders) | CSO_AUTO (orders_cso) | CRM (orders_crm)
+  posOrderId     Int
+  orderCode      String      @db.VarChar(50)
+  batchId        Int
+  tanggal        DateTime // processing_at POS (fallback created_at)
+  customerName   String      @db.VarChar(150)
+  phone          String?     @db.VarChar(40)
+  address        String?     @db.Text
+  courierName    String?     @db.VarChar(100)
+  courierService String?     @db.VarChar(100)
+  posStatus      String      @db.VarChar(30)
+  posTracking    String?     @db.VarChar(100) // nomor resi yang tercatat di POS saat generate
+  paymentMethod  String?     @db.VarChar(40)
+  totalPayment   BigInt      @default(0)
+  warehouseId    Int?
+  awbNumber      String?     @unique @db.VarChar(100) // resi aktif hasil matching (unik: 1 resi = 1 pesanan)
+  activeResiId   Int?
+  matchStatus    MatchStatus @default(WAITING_AWB)
+  matchNote      String?     @db.Text
+  printStatus    PrintStatus @default(NOT_PRINTED)
+  printCount     Int         @default(0)
+  firstPrintedAt DateTime?
+  firstPrintedBy String?     @db.VarChar(50)
+  lastPrintedAt  DateTime?
+  syncStatus     SyncStatus  @default(NONE)
+  syncError      String?     @db.Text
+  syncedAt       DateTime?
+  lastRefreshAt  DateTime    @default(now())
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  batch       OrderBatch         @relation(fields: [batchId], references: [id])
+  items       StagedOrderItem[]
+  resiFiles   ResiFile[]
+  uploadItems ResiUploadItem[]
+  printEvents PrintEvent[]
+  retur       ReturRts[]
+
+  @@unique([source, posOrderId])
+  @@index([orderCode])
+  @@index([batchId])
+  @@index([matchStatus])
+  @@index([printStatus])
+}
+
+model StagedOrderItem {
+  id            Int     @id @default(autoincrement())
+  stagedOrderId Int
+  posProductId  Int? // products.id (null untuk hadiah)
+  isGift        Boolean @default(false) // item hadiah (order_items*.is_gift)
+  posGiftId     Int? // gifts.id POS untuk item hadiah
+  sku           String? @db.VarChar(100)
+  productCode   String? @db.VarChar(100)
+  productName   String  @db.VarChar(150)
+  qty           Int
+
+  order StagedOrder @relation(fields: [stagedOrderId], references: [id], onDelete: Cascade)
+}
+
+// ---------------- Upload & matching resi ----------------
+
+model ResiUpload {
+  id            Int      @id @default(autoincrement())
+  namaFile      String   @db.VarChar(255)
+  filePath      String?  @db.VarChar(255)
+  fileSize      Int      @default(0)
+  targetOrderId Int? // diisi kalau "Upload Ulang Resi" untuk satu pesanan
+  status        String   @db.VarChar(20) // OK | FAILED
+  errorMessage  String?  @db.Text
+  totalPages    Int      @default(0)
+  matched       Int      @default(0)
+  unmatched     Int      @default(0)
+  failed        Int      @default(0)
+  uploadedById  Int
+  createdAt     DateTime @default(now())
+
+  uploadedBy User             @relation(fields: [uploadedById], references: [id])
+  items      ResiUploadItem[]
+}
+
+model ResiUploadItem {
+  id            Int              @id @default(autoincrement())
+  uploadId      Int
+  pageNo        Int
+  awbNumber     String?          @db.VarChar(100)
+  orderIdFound  String?          @db.VarChar(200) // teks Order ID yang terbaca dari Keterangan
+  status        UploadItemStatus
+  reason        String?          @db.Text
+  stagedOrderId Int?
+  resiFileId    Int?
+  createdAt     DateTime         @default(now())
+
+  upload ResiUpload   @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  order  StagedOrder? @relation(fields: [stagedOrderId], references: [id])
+}
+
+// File resi per pesanan. Hanya satu yang aktif; file lama tetap disimpan sebagai histori.
+model ResiFile {
+  id            Int       @id @default(autoincrement())
+  stagedOrderId Int
+  awbNumber     String    @db.VarChar(100)
+  filePath      String    @db.VarChar(255)
+  uploadItemId  Int?
+  isActive      Boolean   @default(true)
+  createdById   Int
+  createdAt     DateTime  @default(now())
+  replacedAt    DateTime?
+
+  order     StagedOrder @relation(fields: [stagedOrderId], references: [id])
+  createdBy User        @relation(fields: [createdById], references: [id])
+
+  @@index([stagedOrderId, isActive])
+}
+
+// ---------------- Cetak ----------------
+
+model PrintJob {
+  id         Int      @id @default(autoincrement())
+  idemKey    String   @unique @db.VarChar(64) // idempotency: klik ganda / retry tidak mencatat ulang
+  userId     Int
+  orderCount Int
+  filePath   String?  @db.VarChar(255)
+  createdAt  DateTime @default(now())
+
+  user   User         @relation(fields: [userId], references: [id])
+  events PrintEvent[]
+}
+
+model PrintEvent {
+  id            Int            @id @default(autoincrement())
+  printJobId    Int
+  stagedOrderId Int
+  orderCode     String         @db.VarChar(50)
+  awbNumber     String         @db.VarChar(100)
+  resiFileId    Int
+  batchId       Int
+  userId        Int
+  username      String         @db.VarChar(50)
+  type          PrintEventType
+  createdAt     DateTime       @default(now())
+
+  job   PrintJob    @relation(fields: [printJobId], references: [id])
+  order StagedOrder @relation(fields: [stagedOrderId], references: [id])
+  user  User        @relation(fields: [userId], references: [id])
+
+  @@unique([printJobId, stagedOrderId])
+  @@index([stagedOrderId, createdAt])
+}
