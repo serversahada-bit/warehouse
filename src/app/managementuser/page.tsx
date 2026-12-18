@@ -32,7 +32,7 @@ export default function ManagementUserPage() {
       <PageHeader
         eyebrow="Administrator"
         title="Management User"
-        desc="Kelola akun Leader Warehouse, Admin OPS (requester), dan Operator Resi. Hak akses mengikuti peran, bukan nama user."
+        desc="Kelola akun Leader Warehouse, Admin OPS (requester), Operator Resi, dan Packer. Hak akses mengikuti peran, bukan nama user."
         actions={<button className="btn btn--primary" onClick={() => setForm({ open: true })}><Plus size={16} /> Tambah User</button>}
       />
       {!users ? (
@@ -98,6 +98,7 @@ function UserForm({ open, user, onClose, onSaved }: { open: boolean; user?: U; o
         <select className="form-input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
           <option value="ADMIN_OPS">Admin OPS (requester)</option>
           <option value="ADMIN_RESI">Operator Resi</option>
+          <option value="PACKER">Packer</option>
           <option value="ADMIN_WH">Leader Warehouse</option>
         </select>
         <span className="block mt-1 text-xs text-[var(--text-muted)]">{ROLE_DESC[f.role as Role]}</span>

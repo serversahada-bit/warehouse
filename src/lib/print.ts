@@ -3,9 +3,11 @@
 // Yang dicatat adalah PERINTAH CETAK yang dijalankan user (browser tidak bisa memastikan kertas benar-benar keluar).
 // Download & Export TIDAK mengubah status cetak. Membuka halaman/preview TIDAK mencatat cetak.
 
-import { PDFDocument } from 'pdf-lib';
+import type { PDFDocument } from 'pdf-lib';
 import prisma from './db';
 import { HttpError } from './auth';
+import { createLabelDoc, labelRows, produkMap } from './label';
+import { listProducts } from './pos';
 import { loadFile, saveFile } from './storage';
 
 export type PrintCheck = {
@@ -33,6 +35,36 @@ export async function checkPrintable(ids: number[]): Promise<PrintCheck> {
 }
 
 /**
+ * Satu PDF berisi label resi (resi + daftar produk, lihat label.ts) untuk semua pesanan, urut nomor resi.
+ * File yang hilang/rusak dilewati (tidak ada di `included`).
+ */
+export async function mergeResiPdf(orderIds: number[]): Promise<{ pdf: PDFDocument; included: number[] }> {
+  const [orders, products] = await Promise.all([
+    prisma.stagedOrder.findMany({
+      where: { id: { in: orderIds }, matchStatus: 'MATCHED', awbNumber: { not: null }, activeResiId: { not: null } },
+      orderBy: { awbNumber: 'asc' },
+      select: { id: true, awbNumber: true, activeResiId: true, items: { orderBy: { id: 'asc' } } },
+    }),
+    listProducts({ status: 'all' }),
+  ]);
+  const files = new Map((await prisma.resiFile.findMany({ where: { id: { in: orders.map((o) => o.activeResiId!) } } })).map((f) => [f.id, f.filePath]));
+  const produk = produkMap(products);
+  const label = await createLabelDoc();
+  const included: number[] = [];
+  for (const o of orders) {
+    const filePath = files.get(o.activeResiId!);
+    if (!filePath) continue;
+    try {
+      await label.add(await loadFile(filePath), o.awbNumber!, labelRows(o.items, produk));
+      included.push(o.id);
+    } catch (e) {
+      console.error(`[label] resi ${o.awbNumber} dilewati:`, e instanceof Error ? e.message : e);
+    }
+  }
+  return { pdf: label.pdf, included };
+}
+
+/**
  * Catat perintah cetak + gabungkan PDF resi valid jadi satu file.
  * Idempoten: idemKey yang sama (retry / klik ganda / refresh) mengembalikan job yang sama tanpa event baru.
  */
@@ -48,33 +80,20 @@ export async function commitPrint(ids: number[], idemKey: string, confirmReprint
     throw new HttpError(409, `${pernah.length} resi sudah pernah dicetak. Konfirmasi cetak ulang diperlukan.`);
   }
 
-  const files = await prisma.resiFile.findMany({ where: { stagedOrderId: { in: check.valid.map((v) => v.id) }, isActive: true } });
-  const merged = await PDFDocument.create();
-  const included: number[] = [];
-  for (const v of check.valid) {
-    const f = files.find((x) => x.stagedOrderId === v.id);
-    if (!f) continue;
-    try {
-      const src = await PDFDocument.load(await loadFile(f.filePath), { ignoreEncryption: true });
-      const pages = await merged.copyPages(src, src.getPageIndices());
-      pages.forEach((p) => merged.addPage(p));
-      included.push(v.id);
-    } catch {
-      // file hilang/rusak -> tidak disertakan dan tidak dicatat sebagai tercetak
-    }
-  }
+  // file hilang/rusak -> tidak disertakan dan tidak dicatat sebagai tercetak
+  const { pdf: merged, included } = await mergeResiPdf(check.valid.map((v) => v.id));
   if (!included.length) throw new HttpError(500, 'File resi tidak dapat dibaca dari penyimpanan.');
 
   const job = await prisma.$transaction(async (tx) => {
     const j = await tx.printJob.create({ data: { idemKey, userId: user.id, orderCount: included.length } });
     const now = new Date();
     for (const id of included) {
-      const o = await tx.stagedOrder.findUniqueOrThrow({ where: { id }, select: { id: true, orderCode: true, awbNumber: true, activeResiId: true, batchId: true, printCount: true } });
+      const o = await tx.stagedOrder.findUniqueOrThrow({ where: { id }, select: { id: true, orderCode: true, awbNumber: true, activeResiId: true, printCount: true, batches: { where: { batch: { sumber: 'RESI' } }, orderBy: { batchId: 'desc' }, take: 1, select: { batchId: true } } } });
       const first = o.printCount === 0;
       await tx.printEvent.create({
         data: {
           printJobId: j.id, stagedOrderId: o.id, orderCode: o.orderCode, awbNumber: o.awbNumber!, resiFileId: o.activeResiId!,
-          batchId: o.batchId, userId: user.id, username: user.username, type: first ? 'FIRST_PRINT' : 'REPRINT', createdAt: now,
+          batchId: o.batches[0]?.batchId ?? null, userId: user.id, username: user.username, type: first ? 'FIRST_PRINT' : 'REPRINT', createdAt: now,
         },
       });
       await tx.stagedOrder.update({

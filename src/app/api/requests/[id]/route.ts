@@ -1,7 +1,7 @@
 import prisma from '@/lib/db';
 import { fail, handle, HttpError, ok, requireUser } from '@/lib/auth';
 import { dateOnly } from '@/lib/format';
-import { applyPosStock, isItemType } from '@/lib/pos';
+import { applyPosStock, assertBolehInbound, getStockItem, isItemType } from '@/lib/pos';
 import { ROLES } from '@/lib/access';
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -28,9 +28,13 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
     let status: 'APPROVED' | 'PARTIALLY_APPROVED' | 'REJECTED' = 'REJECTED';
     if (action === 'APPROVE') {
       qty = Number(body.qty);
-      if (!Number.isInteger(qty) || qty <= 0 || qty > r.qtyRequest) {
-        throw new HttpError(400, `Quantity approved harus 1 sampai ${r.qtyRequest} (tidak boleh melebihi request).`);
+      if (!Number.isInteger(qty) || qty <= 0) throw new HttpError(400, `Quantity harus angka bulat 1 sampai ${r.qtyRequest}.`);
+      if (qty > r.qtyRequest) {
+        throw new HttpError(400, `Request hanya ${r.qtyRequest} pcs. Approve ${r.qtyRequest}, lalu minta Admin OPS membuat request baru untuk kelebihannya (${qty - r.qtyRequest} pcs).`);
       }
+      // Hadiahnya bisa saja baru dihubungkan ke Produk Utama setelah request dibuat
+      const item = r.tipe === 'INBOUND' && r.itemType === 'gift' ? await getStockItem('gift', r.productId, tx) : null;
+      if (item) assertBolehInbound(item);
       status = qty === r.qtyRequest ? 'APPROVED' : 'PARTIALLY_APPROVED';
     }
 

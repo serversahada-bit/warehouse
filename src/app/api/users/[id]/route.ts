@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import prisma from '@/lib/db';
 import { fail, handle, ok, requireUser } from '@/lib/auth';
+import { ROLE_LABEL, type Role } from '@/lib/access';
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -9,14 +10,14 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   const id = Number((await ctx.params).id);
   const b = (await req.json()) as { name?: string; role?: string; aktif?: boolean; password?: string };
 
-  const data: { name?: string; role?: 'ADMIN_WH' | 'ADMIN_OPS' | 'ADMIN_RESI'; aktif?: boolean; password?: string } = {};
+  const data: { name?: string; role?: Role; aktif?: boolean; password?: string } = {};
   if (b.name !== undefined) {
     if (!b.name.trim()) return fail('Nama tidak boleh kosong.');
     data.name = b.name.trim();
   }
   if (b.role !== undefined) {
-    if (!['ADMIN_WH','ADMIN_OPS','ADMIN_RESI'].includes(b.role ?? '')) return fail('Role tidak valid.');
-    data.role = b.role as 'ADMIN_WH' | 'ADMIN_OPS' | 'ADMIN_RESI';
+    if (!Object.hasOwn(ROLE_LABEL, b.role ?? '')) return fail('Role tidak valid.');
+    data.role = b.role as Role;
   }
   if (b.aktif !== undefined) data.aktif = Boolean(b.aktif);
   if (b.password) {

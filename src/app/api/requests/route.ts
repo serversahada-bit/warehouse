@@ -1,7 +1,7 @@
 import prisma from '@/lib/db';
 import { fail, handle, HttpError, ok, requireUser } from '@/lib/auth';
 import { kodeItem, nextStockKode } from '@/lib/kode';
-import { getStockItem, isItemType } from '@/lib/pos';
+import { assertBolehInbound, getStockItem, isItemType } from '@/lib/pos';
 import { ROLES } from '@/lib/access';
 
 const STATUSES = ['PENDING', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED'] as const;
@@ -46,6 +46,7 @@ export const POST = handle(async (req: Request) => {
 
   const item = await getStockItem(itemType, Number(body.productId));
   if (!item || item.status !== 'active') return fail(`${jenis} tidak ditemukan / tidak aktif di POS.`, 404);
+  if (tipe === 'INBOUND') assertBolehInbound(item);
   if (tipe === 'OUTBOUND' && qty > item.stock) return fail(`Good stock ${item.name} hanya ${item.stock} pcs.`, 409);
 
   const created = await prisma.$transaction(async (tx) => {
@@ -53,7 +54,7 @@ export const POST = handle(async (req: Request) => {
     return tx.stockRequest.create({
       data: {
         kode, tipe, itemType, productId: item.id, productSku: (item.sku ?? '-').slice(0, 100), productName: item.name.slice(0, 150), productCode: item.code,
-        qtyRequest: qty, resiNopol: tipe === 'INBOUND' ? body.resiNopol?.trim() || null : null,
+        qtyRequest: qty, resiNopol: body.resiNopol?.trim().slice(0, 100) || null,
         catatan: body.catatan?.trim() || null, requestedById: me.id,
       },
     });

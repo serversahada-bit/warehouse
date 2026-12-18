@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Loader, Truck, RotateCcw, ShoppingBasket, ArrowDownToLine, ArrowUpFromLine, Printer, LogIn } from 'lucide-react';
+import { Loader, Truck, RotateCcw, ShoppingBasket, ArrowDownToLine, ArrowUpFromLine, Printer, LogIn, PackageX, ClipboardCheck } from 'lucide-react';
 import { Loading, TabLabel } from '@/components/ui';
 import { useUser } from '@/components/UserContext';
 import { api, alertErr } from '@/lib/client';
@@ -13,9 +13,12 @@ type Data = {
   pendingInbound: number;
   pendingOutbound: number;
   pendingRts: number;
+  pesananBatal: number;
+  pendingOpname: number;
   matchedUnprinted: number;
   syncFailed: number;
-  stock: { id: number; kode: string | null; sku: string | null; nama: string; goodStock: number; badStock: number }[];
+  syncFailedMp: number;
+  stock: { id: number; kode: string | null; sku: string | null; nama: string; tersedia: number; diproses: number; batal: number; total: number; badStock: number }[];
 };
 
 function StatCard({ label, value, icon, href, wide }: { label: string; value: number; icon: React.ReactNode; href: string; wide?: boolean }) {
@@ -48,8 +51,11 @@ export default function DashboardPage() {
     data.pendingInbound > 0 && { href: '/inboundproduct?status=PENDING', icon: <ArrowDownToLine size={12} />, text: `${data.pendingInbound} inbound request` },
     data.pendingOutbound > 0 && { href: '/outboundproduct?status=PENDING', icon: <ArrowUpFromLine size={12} />, text: `${data.pendingOutbound} outbound request` },
     data.pendingRts > 0 && { href: '/inboundrts?status=PENDING', icon: <LogIn size={12} />, text: `${data.pendingRts} inbound RTS` },
+    data.pendingOpname > 0 && { href: '/stockopname', icon: <ClipboardCheck size={12} />, text: `${data.pendingOpname} selisih opname` },
+    data.pesananBatal > 0 && { href: '/pesananbatal', icon: <PackageX size={12} />, text: `${data.pesananBatal} pesanan batal` },
     user.role === 'ADMIN_WH' && data.matchedUnprinted > 0 && { href: '/dataall?matchStatus=MATCHED&printStatus=NOT_PRINTED', icon: <Printer size={12} />, text: `${data.matchedUnprinted} resi siap dicetak` },
     user.role !== 'ADMIN_OPS' && data.syncFailed > 0 && { href: '/generateorder?syncStatus=FAILED', icon: <RotateCcw size={12} />, text: `${data.syncFailed} resi gagal sinkron POS` },
+    user.role !== 'ADMIN_OPS' && data.syncFailedMp > 0 && { href: '/generateorder?jenis=MARKETPLACE&syncStatus=FAILED', icon: <RotateCcw size={12} />, text: `${data.syncFailedMp} resi marketplace gagal sinkron POS` },
   ].filter(Boolean) as { href: string; icon: React.ReactNode; text: string }[];
 
   return (
@@ -79,18 +85,20 @@ export default function DashboardPage() {
           <thead>
             <tr>
               <th className="!text-center">Produk</th>
-              <th className="!text-center">Good Stock</th>
+              <th className="!text-center" title="Stok POS, masih bisa dijual">Tersedia</th>
+              <th className="!text-center" title="Sudah dipesan, paketnya belum di-scan">Diproses</th>
+              <th className="!text-center" title="Yang seharusnya ada di rak">Total (fisik)</th>
               <th className="!text-center">Bad Stock</th>
-              <th className="!text-center">Total All</th>
             </tr>
           </thead>
           <tbody>
             {data.stock.map((p, i) => (
               <tr key={p.id} className={i % 2 === 0 ? 'bg-[#faf7fd]' : ''}>
                 <td className="font-semibold uppercase">{p.nama} <span className="text-[11px] font-normal text-[var(--text-muted)] normal-case">{p.sku}</span></td>
-                <td className="!text-center font-semibold text-emerald-700">{angka(p.goodStock)}</td>
+                <td className="!text-center font-semibold text-emerald-700">{angka(p.tersedia)}</td>
+                <td className="!text-center font-semibold text-amber-700">{angka(p.diproses)}{p.batal > 0 && <span className="block text-xs font-normal">+ {angka(p.batal)} batal</span>}</td>
+                <td className="!text-center font-extrabold">{angka(p.total)}</td>
                 <td className="!text-center font-semibold text-red-600">{angka(p.badStock)}</td>
-                <td className="!text-center font-extrabold">{angka(p.goodStock + p.badStock)}</td>
               </tr>
             ))}
           </tbody>

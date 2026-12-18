@@ -1,13 +1,13 @@
 import { handle, HttpError, ok, requireUser } from '@/lib/auth';
-import { listProducts } from '@/lib/pos';
 import { ROLES } from '@/lib/access';
+import { produkDenganStok } from '@/lib/stok';
 
-// Daftar produk = master produk POS + stok gudang ini (warehouse_stock)
+// Daftar produk = master produk POS + stok gudang ini: Tersedia (warehouse_stock), Diproses, Total fisik
 export const GET = handle(async (req: Request) => {
-  await requireUser();
+  await requireUser(ROLES.KANTOR);
   const sp = new URL(req.url).searchParams;
   const status = sp.get('status');
-  const products = await listProducts({
+  const products = await produkDenganStok({
     q: sp.get('q')?.trim() || undefined,
     status: status === 'inactive' || status === 'all' ? status : 'active',
   });

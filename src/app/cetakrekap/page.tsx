@@ -6,7 +6,7 @@ import { Printer } from 'lucide-react';
 import { Loading } from '@/components/ui';
 import { alertErr } from '@/lib/client';
 import { tglJam } from '@/lib/format';
-import { MATCH_LABEL, PRINT_LABEL, itemRingkas, type StagedOrder } from '@/lib/types';
+import { MATCH_LABEL, PRINT_LABEL, itemRingkas, kodeBatch, type StagedOrder } from '@/lib/types';
 
 export default function CetakRekapWrapper() {
   return (
@@ -75,7 +75,7 @@ function CetakRekap() {
                 <td className="font-mono">{o.awbNumber ?? o.posTracking ?? 'belum ada'}</td>
                 <td>{MATCH_LABEL[o.matchStatus]}</td>
                 <td>{PRINT_LABEL[o.printStatus]} ({o.printCount})</td>
-                <td>{o.batch.kode}</td>
+                <td>{kodeBatch(o)}</td>
               </tr>
             ))}
           </tbody>

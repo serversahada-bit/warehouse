@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import prisma from '@/lib/db';
 import { fail, handle, ok, requireUser } from '@/lib/auth';
+import { ROLE_LABEL, type Role } from '@/lib/access';
 
 const select = { id: true, username: true, name: true, role: true, aktif: true, createdAt: true } as const;
 
@@ -16,11 +17,11 @@ export const POST = handle(async (req: Request) => {
   if (!username || !/^[a-z0-9._]{3,30}$/.test(username)) return fail('Username 3-30 karakter: huruf kecil, angka, titik, underscore.');
   if (!b.name?.trim()) return fail('Nama wajib diisi.');
   if (!b.password || b.password.length < 6) return fail('Password minimal 6 karakter.');
-  if (!['ADMIN_WH','ADMIN_OPS','ADMIN_RESI'].includes(b.role ?? '')) return fail('Role wajib dipilih.');
+  if (!Object.hasOwn(ROLE_LABEL, b.role ?? '')) return fail('Role wajib dipilih.');
   if (await prisma.user.findUnique({ where: { username } })) return fail('Username sudah dipakai.');
 
   const user = await prisma.user.create({
-    data: { username, name: b.name.trim(), role: b.role as 'ADMIN_WH' | 'ADMIN_OPS' | 'ADMIN_RESI', password: await bcrypt.hash(b.password, 10) },
+    data: { username, name: b.name.trim(), role: b.role as Role, password: await bcrypt.hash(b.password, 10) },
     select,
   });
   return ok(user, `User ${user.name} ditambahkan.`);

@@ -5,9 +5,14 @@ import { Download, RefreshCw } from 'lucide-react';
 import { Modal, Chip, Loading, PosStatusBadge } from '../ui';
 import { api, alertErr, toastOk, downloadFile } from '@/lib/client';
 import { rupiah, tglJam } from '@/lib/format';
-import { SOURCE_LABEL, type StagedDetail } from '@/lib/types';
+import { labelSumber, type StagedDetail } from '@/lib/types';
+import { KetMarketplace, KetResi } from './OrderTable';
 
-/** Detail pesanan: item, resi aktif & histori file, histori matching, histori cetak, status sinkron POS. */
+const AKSI_SCAN = {
+  SCAN: ['SCAN', 'badge--approved'], PERBARUI: ['SCAN DIPERBARUI', 'badge--approved'], BATAL: ['SCAN DIBATALKAN', 'badge--cancel'], AMBIL: ['DIAMBIL KURIR', 'badge--delivered'], BTL_AMBIL: ['BATAL DIAMBIL', 'badge--cancel'],
+} as const;
+
+/** Detail pesanan: item, resi aktif & histori file, histori matching, histori cetak, histori scan packing, status sinkron POS. */
 export default function OrderDetailModal({ id, onClose, onChanged }: { id: number | null; onClose: () => void; onChanged?: () => void }) {
   const [d, setD] = useState<StagedDetail | null>(null);
 
@@ -46,15 +51,16 @@ export default function OrderDetailModal({ id, onClose, onChanged }: { id: numbe
             <Chip status={d.printStatus} />
             {d.syncStatus === 'SYNCED' && <Chip status="SYNCED" />}
             {d.syncStatus === 'FAILED' && <Chip status="SYNC_FAILED" />}
-            <span className="badge badge--purple">Batch {d.batch.kode}</span>
-            <span className="badge badge--purple">{SOURCE_LABEL[d.source] ?? d.source}</span>
+            {d.batches.map(({ batch: b }) => <span key={b.id} className="badge badge--purple">Batch {b.kode}</span>)}
+            <span className="badge badge--purple">{labelSumber(d)}</span>
             <PosStatusBadge status={d.posStatus} prefix="POS: " />
+            <span><KetMarketplace o={d} /></span>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="kv"><dt>Pelanggan</dt><dd>{d.customerName}{d.phone ? ` - ${d.phone}` : ''}</dd></div>
             <div className="kv"><dt>Tanggal (processing)</dt><dd>{tglJam(d.tanggal)}</dd></div>
             <div className="kv"><dt>Ekspedisi</dt><dd>{[d.courierName, d.courierService].filter(Boolean).join(' ') || '-'}</dd></div>
-            <div className="kv"><dt>No. Resi aktif</dt><dd className="font-mono">{d.awbNumber ?? (d.posTracking ? <>{d.posTracking} <span className="font-sans text-xs text-amber-600">(dari POS, file resi belum di-upload)</span></> : '— belum ada resi —')}</dd></div>
+            <div className="kv"><dt>No. Resi aktif</dt><dd className="font-mono">{d.awbNumber ?? (d.posTracking ? <>{d.posTracking} <KetResi o={d} /></> : '— belum ada resi —')}</dd></div>
             <div className="kv"><dt>Total bayar</dt><dd>{rupiah(d.totalPayment)} · {d.paymentMethod ?? '-'}</dd></div>
             <div className="kv"><dt>Cetak</dt><dd>{d.printCount}x{d.firstPrintedBy ? ` · pertama ${d.firstPrintedBy} ${tglJam(d.firstPrintedAt)}` : ''}</dd></div>
             {d.address && <div className="kv col-span-2"><dt>Alamat</dt><dd className="!font-normal">{d.address}</dd></div>}
@@ -121,6 +127,24 @@ export default function OrderDetailModal({ id, onClose, onChanged }: { id: numbe
               </table>
             )}
           </section>
+
+          {d.scanEvents.length > 0 && (
+            <section>
+              <p className="eyebrow mb-2">Histori scan packing & serah terima kurir</p>
+              <table className="data-table border border-[var(--border)]">
+                <tbody>
+                  {d.scanEvents.map((e) => (
+                    <tr key={e.id}>
+                      <td className="text-xs whitespace-nowrap">{tglJam(e.createdAt)}</td>
+                      <td><span className={`badge ${AKSI_SCAN[e.aksi][1]}`}>{AKSI_SCAN[e.aksi][0]}</span></td>
+                      <td>{e.username}</td>
+                      <td className="text-xs">{e.aksi === 'SCAN' ? <span className="font-mono">{e.kode}</span> : e.catatan}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
 
           {d.uploadItems.length > 0 && (
             <section>

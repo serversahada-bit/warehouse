@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { CheckSquare, Trash2 } from 'lucide-react';
+import { Ban, CheckSquare, PlusCircle, Trash2 } from 'lucide-react';
 import { ActionBar, FilterButton, Field, Loading, Empty, Chip, Kebab, type KebabItem, Cells } from './ui';
 import ItemSelect from './ItemSelect';
 import ApprovalModal from './ApprovalModal';
+import StockRequestModal from './StockRequestModal';
 import { useUser } from './UserContext';
 import { api, alertErr, toastOk, confirmBox } from '@/lib/client';
 import { CAN } from '@/lib/access';
@@ -20,7 +21,9 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
   const [status, setStatus] = useState(sp.get('status') ?? '');
   // Filter barang: "product:1" / "gift:30" (dari URL ?itemType=&productId=)
   const [itemKey, setItemKey] = useState(sp.get('productId') ? `${sp.get('itemType') === 'gift' ? 'gift' : 'product'}:${sp.get('productId')}` : '');
-  const [approving, setApproving] = useState<StockRequest | null>(null);
+  const [approving, setApproving] = useState<{ r: StockRequest; action: 'APPROVE' | 'REJECT' } | null>(null);
+  const [menambah, setMenambah] = useState(false);
+  const [gudang, setGudang] = useState('');
 
   const inbound = tipe === 'INBOUND';
   const label = inbound ? 'Inbound' : 'Outbound';
@@ -44,11 +47,19 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
     void load();
   }, [load]);
 
-  useEffect(() => {
+  const muatBarang = useCallback(() => {
     Promise.all([api<Product[]>('/api/products?status=all'), api<Gift[]>('/api/gifts?status=all')])
       .then(([p, g]) => setOptions(stockOptions(p.data, g.data)))
       .catch(() => {});
   }, []);
+  useEffect(() => {
+    muatBarang();
+    api<{ warehouse: { name: string } }>('/api/config').then((r) => setGudang(r.data.warehouse.name)).catch(() => {});
+  }, [muatBarang]);
+  const selesai = () => {
+    void load();
+    muatBarang(); // angka stok di form ikut terbaru
+  };
 
   const hapus = async (r: StockRequest) => {
     if (!(await confirmBox(`Hapus request ${r.kode}?`, 'Request PENDING ini akan dihapus permanen.', 'Ya, hapus'))) return;
@@ -63,7 +74,12 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
   const menu = (r: StockRequest): KebabItem[] => {
     if (r.status !== 'PENDING') return [];
     const items: KebabItem[] = [];
-    if (CAN.approveStock(user.role)) items.push({ label: 'Approval', icon: <CheckSquare size={16} />, onClick: () => setApproving(r) });
+    if (CAN.approveStock(user.role)) {
+      items.push(
+        { label: 'Approve', icon: <CheckSquare size={16} />, onClick: () => setApproving({ r, action: 'APPROVE' }) },
+        { label: 'Reject semua', icon: <Ban size={16} />, onClick: () => setApproving({ r, action: 'REJECT' }), danger: true },
+      );
+    }
     if (user.role === 'ADMIN_WH' || r.requestedBy.id === user.id) items.push({ label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => hapus(r), danger: true });
     return items;
   };
@@ -71,7 +87,16 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
   return (
     <div>
       <ActionBar
-        left={<h1 className="m-0 text-xl font-extrabold text-[#1f1235]">{label} Request{user.role === 'ADMIN_OPS' ? ' — pengajuan saya' : ''}</h1>}
+        left={
+          <>
+            <h1 className="m-0 text-xl font-extrabold text-[#1f1235]">{label} Request{user.role === 'ADMIN_OPS' ? ' — pengajuan saya' : ''}</h1>
+            {CAN.requestStock(user.role) && (
+              <button className="btn btn--soft" onClick={() => setMenambah(true)}>
+                {label} Produk <PlusCircle size={18} fill="#3b0764" color="#fff" />
+              </button>
+            )}
+          </>
+        }
         right={
           <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); }}>
             <Field label="Produk / Hadiah">
@@ -119,15 +144,14 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
                         <>
                           {angka(r.qtyRequest)}
                           {r.qtyApproved !== null && (
-                            <span className="block text-xs text-emerald-700">disetujui {angka(r.qtyApproved)}</span>
+                            <span className="block text-xs text-emerald-700">{inbound ? 'datang' : 'keluar'} {angka(r.qtyApproved)}</span>
                           )}
                         </>
                       ),
                     },
+                    { label: 'Gudang', value: gudang || '-' },
                     { label: 'Tanggal Req', value: tglJam(r.requestedAt) },
-                    ...(inbound
-                      ? [{ label: 'Resi / Nopol', value: r.resiNopol || '-' }]
-                      : [{ label: 'Ket', value: r.catatan || '-' }]),
+                    { label: 'Resi / Nopol', value: r.resiNopol || '-' },
                     {
                       label: 'Dikonfirmasi oleh',
                       value: r.confirmedBy ? (
@@ -141,11 +165,11 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
                     },
                   ]}
                 />
-                {((inbound && r.catatan) || r.catatanWh || r.rejectReason || r.stockAfter !== null) && (
+                {(r.catatan || r.catatanWh || r.rejectReason || r.stockAfter !== null) && (
                   <p className="m-0 mt-2 text-xs text-[var(--text-soft)] flex flex-wrap gap-x-6 gap-y-1">
                     {r.stockAfter !== null && <span className="font-bold">Stok POS: {angka(r.stockBefore)} → {angka(r.stockAfter)} pcs</span>}
                     {r.rejectReason && <span className="text-red-600 font-bold">Alasan reject: {r.rejectReason}</span>}
-                    {inbound && r.catatan && <span>Catatan: {r.catatan}</span>}
+                    {r.catatan && <span>Catatan: {r.catatan}</span>}
                     {r.catatanWh && <span>Catatan WH: {r.catatanWh}</span>}
                   </p>
                 )}
@@ -155,20 +179,17 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
         </div>
       )}
 
-      <ApprovalModal
-        open={!!approving}
-        title={`Approval ${label} Request`}
-        info={approving && (
-          <>
-            <b className="font-mono">{approving.kode}</b> · <span className="uppercase">{approving.productName}</span> · diminta {angka(approving.qtyRequest)} pcs oleh {approving.requestedBy.name}
-            {(() => { const o = options.find((x) => x.itemType === approving.itemType && x.id === approving.productId); return o ? <span className="block">Good stock POS sekarang: <b>{angka(o.stock)}</b> pcs</span> : null; })()}
-          </>
-        )}
-        qtyRequest={approving?.qtyRequest ?? 0}
-        endpoint={`/api/requests/${approving?.id}`}
-        onClose={() => setApproving(null)}
-        onDone={load}
-      />
+      <StockRequestModal state={menambah ? { tipe } : null} options={options} gudang={gudang} onClose={() => setMenambah(false)} onDone={selesai} />
+      {approving && (
+        <ApprovalModal
+          key={`${approving.r.id}-${approving.action}`}
+          r={approving.r}
+          action={approving.action}
+          stok={options.find((o) => o.itemType === approving.r.itemType && o.id === approving.r.productId)?.stock}
+          onClose={() => setApproving(null)}
+          onDone={selesai}
+        />
+      )}
     </div>
   );
 }

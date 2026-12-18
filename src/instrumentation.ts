@@ -8,8 +8,8 @@ export async function register() {
   const { generateOrders } = await import('./lib/generate');
   const runOnce = async () => {
     try {
-      const r = await generateOrders(null, 'AUTO');
-      if (r.baru) console.log(`[auto-generate] ${r.baru} pesanan baru masuk batch ${r.batch?.kode}`);
+      const r = await generateOrders();
+      if (r.baru) console.log(`[auto-generate] ${r.baru} pesanan baru ditarik`);
     } catch (e) {
       console.error('[auto-generate] gagal:', e instanceof Error ? e.message : e);
     }

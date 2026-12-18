@@ -1,17 +1,19 @@
-// Generate Order: ambil pesanan POS berstatus "processing" atau "ready_to_ship" (gudang ini) ke Data Rekap (staging).
+// Generate Order: ambil pesanan POS berstatus "processing" atau "ready_to_ship" (gudang yang dipilih) ke Data Rekap (staging).
 // ready_to_ship ikut ditarik karena di POS pesanan bisa langsung diubah ke Ready To Ship tanpa lewat processing.
 // - Kunci unik = sumber + id pesanan POS -> generate ulang tidak menduplikasi.
-// - Pesanan baru masuk ke batch baru; pesanan lama disegarkan (status POS, pelanggan, item).
+// - Pesanan lama disegarkan (status POS, pelanggan, item). Batch tidak dibuat di sini, lihat batch.ts.
 // - Status WMS selalu mengikuti status POS (termasuk completed/cancelled/rts). Sumber perubahan:
 //   notifikasi langsung dari POS (/api/integration/pos-status), Generate Order, dan sinkron otomatis.
 // - Kalau POS mengembalikan pesanan ke "processing" padahal resi sudah terpasang, resi DILEPAS:
 //   pesanan kembali Waiting AWB (bisa upload resi ulang), file resi lama tetap di histori, dan resi
 //   yang dulu ditulis WMS ke POS ikut dihapus dari Data Pesanan POS. Histori cetak tidak disentuh.
+// - Pesanan marketplace dikenali dari Order ID-nya, bukan ID POS: dihapus lalu di-import ulang di POS tetap pesanan yang sama.
 
 import prisma from './db';
-import { yymmdd } from './kode';
 import { tglJam } from './format';
-import { fetchPosOrders, isSource, posOrderIdsByCode, releaseAwbInPos, SOURCES, type PosOrder, type Source } from './pos';
+import { resetScan } from './scan';
+import { fetchPosOrders, isSource, posOrderIdsByCode, releaseAwbInPos, sumberAktif, warehouseId, type PosOrder, type Source } from './pos';
+import { MARKETPLACE, type Jenis } from './types';
 
 const FINAL_STATUS = ['completed', 'cancelled', 'rts'];
 /** Status pesanan POS yang ditarik masuk ke WMS. */
@@ -19,7 +21,8 @@ export const PULL_STATUS = ['processing', 'ready_to_ship'];
 /** Pesanan berstatus final tetap diikuti selama ini (hari sejak tanggal pesanan) pada sinkron berkala. */
 const FOLLOW_FINAL_DAYS = 45;
 
-let running: Promise<GenerateResult> | null = null;
+/** Generate yang sedang berjalan, per kombinasi gudang. */
+const running = new Map<string, Promise<GenerateResult>>();
 
 // Satu proses sinkron pada satu waktu (Generate, auto, dan notifikasi POS tidak saling tabrak).
 let chain: Promise<unknown> = Promise.resolve();
@@ -30,7 +33,6 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 export type GenerateResult = {
-  batch: { id: number; kode: string } | null;
   ditemukan: number;
   baru: number;
   disegarkan: number;
@@ -53,8 +55,11 @@ function headerData(o: PosOrder) {
     totalPayment: BigInt(Math.round(o.total_payment)),
     warehouseId: o.warehouse_id,
     lastRefreshAt: new Date(),
+    ...dataMarketplace(o),
   };
 }
+
+const dataMarketplace = ({ mp }: PosOrder) => (mp ? { marketplace: mp.marketplace, storeName: mp.toko, mpStatus: mp.status, stokPos: mp.stok } : {});
 
 function itemData(o: PosOrder) {
   return o.items.map((i) => ({
@@ -68,15 +73,8 @@ function itemData(o: PosOrder) {
   }));
 }
 
-async function nextBatchKode(): Promise<string> {
-  const base = `B${yymmdd()}-`;
-  const last = await prisma.orderBatch.findFirst({ where: { kode: { startsWith: base } }, orderBy: { kode: 'desc' }, select: { kode: true } });
-  const n = last ? Number(last.kode.slice(base.length)) || 0 : 0;
-  return `${base}${String(n + 1).padStart(3, '0')}`;
-}
-
-const stagedSelect = { id: true, source: true, posOrderId: true, posStatus: true, awbNumber: true, activeResiId: true } as const;
-type StagedLite = { id: number; source: string; posOrderId: number; posStatus: string; awbNumber: string | null; activeResiId: number | null };
+const stagedSelect = { id: true, source: true, posOrderId: true, orderCode: true, posStatus: true, awbNumber: true, activeResiId: true } as const;
+type StagedLite = { id: number; source: string; posOrderId: number; orderCode: string; posStatus: string; awbNumber: string | null; activeResiId: number | null };
 const key = (s: string, id: number) => `${s}:${id}`;
 
 /** POS mengembalikan pesanan ke processing padahal resi sudah terpasang -> lepas resi (WMS + POS). */
@@ -92,9 +90,9 @@ async function releaseIfBackToProcessing(st: StagedLite, o: PosOrder): Promise<b
       posGagal = e instanceof Error ? e.message : String(e);
     }
   }
-  await prisma.$transaction([
-    prisma.resiFile.updateMany({ where: { stagedOrderId: st.id, isActive: true }, data: { isActive: false, replacedAt: new Date() } }),
-    prisma.stagedOrder.update({
+  await prisma.$transaction(async (tx) => {
+    await tx.resiFile.updateMany({ where: { stagedOrderId: st.id, isActive: true }, data: { isActive: false, replacedAt: new Date() } });
+    await tx.stagedOrder.update({
       where: { id: st.id },
       data: {
         awbNumber: null, activeResiId: null, matchStatus: 'WAITING_AWB', syncStatus: 'NONE', syncError: null, syncedAt: null,
@@ -102,8 +100,9 @@ async function releaseIfBackToProcessing(st: StagedLite, o: PosOrder): Promise<b
           `Resi ${awb} dilepas otomatis ${tglJam(new Date())} WIB: status di POS dikembalikan dari ${st.posStatus} ke processing. ` +
           `File resi lama tetap di histori.${posGagal ? ` Gagal menghapus resi di POS: ${posGagal}` : ''}`,
       },
-    }),
-  ]);
+    });
+    await resetScan(tx, st.id, `Resi ${awb} dilepas: pesanan kembali ke processing`);
+  });
   if (posDihapus && o.tracking_number === awb) o.tracking_number = null;
   st.awbNumber = null;
   st.activeResiId = null;
@@ -113,7 +112,8 @@ async function releaseIfBackToProcessing(st: StagedLite, o: PosOrder): Promise<b
 /** Samakan pesanan staging dengan kondisi POS terbaru. `known` = data POS yang sudah diambil (hindari ambil ulang). */
 async function refreshStaged(list: StagedLite[], known = new Map<string, PosOrder>()) {
   const pos = new Map(known);
-  for (const s of Object.keys(SOURCES) as Source[]) {
+  const aktif = await sumberAktif();
+  for (const s of aktif) {
     const ids = list.filter((o) => o.source === s && !pos.has(key(s, o.posOrderId))).map((o) => o.posOrderId);
     for (let i = 0; i < ids.length; i += 500) {
       for (const o of await fetchPosOrders(s, { ids: ids.slice(i, i + 500) })) pos.set(key(s, o.id), o);
@@ -124,6 +124,13 @@ async function refreshStaged(list: StagedLite[], known = new Map<string, PosOrde
   let resiDilepas = 0;
   for (const st of list) {
     const o = pos.get(key(st.source, st.posOrderId));
+    if (st.source === MARKETPLACE && (!o || o.order_code !== st.orderCode)) {
+      if (aktif.includes(MARKETPLACE) && st.posStatus !== 'cancelled') {
+        await prisma.stagedOrder.update({ where: { id: st.id }, data: { posStatus: 'cancelled', matchNote: 'Pesanan ini sudah dihapus dari Data Marketplace di POS.', lastRefreshAt: new Date() } });
+        statusBerubah++;
+      }
+      continue;
+    }
     if (!o) continue;
     if (await releaseIfBackToProcessing(st, o)) resiDilepas++;
     if (o.order_status === 'processing') {
@@ -133,7 +140,7 @@ async function refreshStaged(list: StagedLite[], known = new Map<string, PosOrde
         prisma.stagedOrderItem.createMany({ data: itemData(o).map((i) => ({ ...i, stagedOrderId: st.id })) }),
       ]);
     } else {
-      await prisma.stagedOrder.update({ where: { id: st.id }, data: { posStatus: o.order_status, posTracking: o.tracking_number, lastRefreshAt: new Date() } });
+      await prisma.stagedOrder.update({ where: { id: st.id }, data: { posStatus: o.order_status, posTracking: o.tracking_number, warehouseId: o.warehouse_id, lastRefreshAt: new Date(), ...dataMarketplace(o) } });
     }
     if (st.posStatus !== o.order_status) statusBerubah++;
     disegarkan++;
@@ -141,9 +148,26 @@ async function refreshStaged(list: StagedLite[], known = new Map<string, PosOrde
   return { disegarkan, statusBerubah, resiDilepas };
 }
 
-async function run(userId: number | null, sumber: 'MANUAL' | 'AUTO'): Promise<GenerateResult> {
-  const sources = Object.keys(SOURCES) as Source[];
-  const fetched = (await Promise.all(sources.flatMap((s) => PULL_STATUS.map((status) => fetchPosOrders(s, { status }))))).flat();
+/** Samakan ID POS pesanan marketplace yang dihapus lalu di-import ulang (ID-nya baru, Order ID-nya tetap). */
+async function samakanIdMarketplace(fetched: PosOrder[]) {
+  const baru = new Map(fetched.filter((o) => o.source === MARKETPLACE).map((o) => [o.order_code, o.id]));
+  if (!baru.size) return;
+  const ada = await prisma.stagedOrder.findMany({
+    where: { source: MARKETPLACE, OR: [{ orderCode: { in: [...baru.keys()] } }, { posOrderId: { in: [...baru.values()] } }] },
+    select: { id: true, orderCode: true, posOrderId: true },
+  });
+  const beda = ada.filter((o) => baru.get(o.orderCode) !== o.posOrderId);
+  if (!beda.length) return;
+  await prisma.$transaction(async (tx) => {
+    for (const o of beda) await tx.stagedOrder.update({ where: { id: o.id }, data: { posOrderId: -o.id } }); // dikosongkan dulu supaya ID yang bertukar tidak bentrok
+    for (const o of beda) if (baru.has(o.orderCode)) await tx.stagedOrder.update({ where: { id: o.id }, data: { posOrderId: baru.get(o.orderCode) } });
+  });
+}
+
+async function run(warehouseIds: number[] = [warehouseId()], jenis?: Jenis): Promise<GenerateResult> {
+  const sources = (await sumberAktif()).filter((s) => !jenis || (jenis === 'MARKETPLACE') === (s === MARKETPLACE));
+  const fetched = (await Promise.all(sources.flatMap((s) => PULL_STATUS.map((status) => fetchPosOrders(s, { status, warehouseIds }))))).flat();
+  await samakanIdMarketplace(fetched);
 
   const existing = fetched.length
     ? await prisma.stagedOrder.findMany({ where: { OR: fetched.map((o) => ({ source: o.source, posOrderId: o.id })) }, select: { id: true, source: true, posOrderId: true } })
@@ -151,30 +175,13 @@ async function run(userId: number | null, sumber: 'MANUAL' | 'AUTO'): Promise<Ge
   const existingKeys = new Set(existing.map((e) => key(e.source, e.posOrderId)));
   const baruList = fetched.filter((o) => !existingKeys.has(key(o.source, o.id)));
 
-  let batch: GenerateResult['batch'] = null;
   let baru = 0;
-  if (baruList.length) {
-    for (let attempt = 0; attempt < 3 && !batch; attempt++) {
-      try {
-        batch = await prisma.orderBatch.create({ data: { kode: await nextBatchKode(), sumber, createdById: userId }, select: { id: true, kode: true } });
-      } catch (e) {
-        if ((e as { code?: string }).code !== 'P2002') throw e;
-      }
-    }
-    if (!batch) throw new Error('Gagal membuat batch, coba lagi.');
-    for (const o of baruList) {
-      try {
-        await prisma.stagedOrder.create({
-          data: { source: o.source, posOrderId: o.id, batchId: batch.id, ...headerData(o), items: { create: itemData(o) } },
-        });
-        baru++;
-      } catch (e) {
-        if ((e as { code?: string }).code !== 'P2002') throw e; // sudah dimasukkan proses lain -> lewati
-      }
-    }
-    if (!baru) {
-      await prisma.orderBatch.delete({ where: { id: batch.id } }).catch(() => {});
-      batch = null;
+  for (const o of baruList) {
+    try {
+      await prisma.stagedOrder.create({ data: { source: o.source, posOrderId: o.id, ...headerData(o), items: { create: itemData(o) } } });
+      baru++;
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'P2002') throw e; // sudah dimasukkan proses lain -> lewati
     }
   }
 
@@ -196,17 +203,21 @@ async function run(userId: number | null, sumber: 'MANUAL' | 'AUTO'): Promise<Ge
     new Map(fetched.map((o) => [key(o.source, o.id), o])),
   );
 
-  return { batch, ditemukan: fetched.length, baru, ...r };
+  return { ditemukan: fetched.length, baru, ...r };
 }
 
-/** Satu proses generate pada satu waktu (klik ganda / auto bersamaan memakai hasil yang sama). */
-export function generateOrders(userId: number | null, sumber: 'MANUAL' | 'AUTO'): Promise<GenerateResult> {
-  if (!running) {
-    running = exclusive(() => run(userId, sumber)).finally(() => {
-      running = null;
-    });
+/**
+ * Satu proses generate pada satu waktu (klik ganda / auto bersamaan untuk gudang yang sama memakai hasil yang sama).
+ * Tanpa `warehouseIds` (generate otomatis) hanya menarik gudang utama WMS (POS_WAREHOUSE_ID). Tanpa `jenis` = Soscom dan Marketplace.
+ */
+export function generateOrders(warehouseIds: number[] = [warehouseId()], jenis?: Jenis): Promise<GenerateResult> {
+  const k = `${jenis ?? ''}:${[...warehouseIds].sort((a, b) => a - b).join(',')}`;
+  let p = running.get(k);
+  if (!p) {
+    p = exclusive(() => run(warehouseIds, jenis)).finally(() => running.delete(k));
+    running.set(k, p);
   }
-  return running;
+  return p;
 }
 
 export type PosChange = { source: string; id?: number; orderCode?: string };
@@ -219,7 +230,7 @@ export function syncFromPos(changes: PosChange[]) {
   return exclusive(async () => {
     const valid = changes.filter((c): c is PosChange & { source: Source } => isSource(c.source) && (Number.isInteger(c.id) || !!c.orderCode));
     // Lengkapi ID dari kode pesanan
-    for (const s of Object.keys(SOURCES) as Source[]) {
+    for (const s of await sumberAktif()) {
       const codes = [...new Set(valid.filter((c) => c.source === s && !c.id && c.orderCode).map((c) => c.orderCode!))];
       const map = await posOrderIdsByCode(s, codes);
       for (const c of valid) if (c.source === s && !c.id && c.orderCode) c.id = map.get(c.orderCode);
@@ -231,7 +242,7 @@ export function syncFromPos(changes: PosChange[]) {
     const r = await refreshStaged(staged);
     const stagedKeys = new Set(staged.map((o) => key(o.source, o.posOrderId)));
     const belumAda = targets.some((c) => !stagedKeys.has(key(c.source, c.id!)));
-    const gen = belumAda ? await run(null, 'AUTO') : null;
-    return { diterima: changes.length, ...r, baru: gen?.baru ?? 0, batch: gen?.batch ?? null };
+    const gen = belumAda ? await run() : null;
+    return { diterima: changes.length, ...r, baru: gen?.baru ?? 0 };
   });
 }

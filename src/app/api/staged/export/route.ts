@@ -2,10 +2,10 @@ import ExcelJS from 'exceljs';
 import prisma from '@/lib/db';
 import { handle, requireUser } from '@/lib/auth';
 import { attachment } from '@/lib/storage';
-import { stagedWhere, type StagedFilter } from '@/lib/staged';
+import { stagedInclude, stagedWhere, type StagedFilter } from '@/lib/staged';
+import { kodeBatch, labelSumber } from '@/lib/types';
 import { stampWib, tglJam } from '@/lib/format';
 import { ROLES } from '@/lib/access';
-import { SOURCES, isSource } from '@/lib/pos';
 
 const MATCH_LABEL: Record<string, string> = { WAITING_AWB: 'Waiting AWB', MATCHED: 'Matched', SKIPPED: 'Skipped' };
 const PRINT_LABEL: Record<string, string> = { NOT_PRINTED: 'Not Printed', PRINTED: 'Printed', REPRINTED: 'Reprinted' };
@@ -16,7 +16,7 @@ export const POST = handle(async (req: Request) => {
   const body = (await req.json()) as { ids?: number[]; filter?: StagedFilter };
   const orders = await prisma.stagedOrder.findMany({
     where: stagedWhere({ ...(body.filter ?? {}), ids: body.ids?.map(Number) }),
-    include: { items: true, batch: { select: { kode: true } } },
+    include: stagedInclude,
     orderBy: [{ tanggal: 'asc' }, { id: 'asc' }],
     take: 10000,
   });
@@ -24,7 +24,7 @@ export const POST = handle(async (req: Request) => {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Data Pesanan');
   const cols = [
-    ['Order ID', 18], ['Sumber', 12], ['Tanggal', 19], ['Pelanggan', 22], ['No HP', 16], ['SKU / Produk', 40], ['Qty', 6],
+    ['Order ID', 18], ['Sumber', 24], ['Tanggal', 19], ['Pelanggan', 22], ['No HP', 16], ['SKU / Produk', 40], ['Qty', 6],
     ['Ekspedisi', 12], ['No. Resi', 22], ['Status Pesanan (POS)', 16], ['Status Matching', 15], ['Status Cetak', 13],
     ['Jumlah Cetak', 12], ['First Printed By', 15], ['First Printed At', 19], ['Batch ID', 14], ['Sinkron POS', 12],
   ] as const;
@@ -36,7 +36,7 @@ export const POST = handle(async (req: Request) => {
   for (const o of orders) {
     ws.addRow([
       o.orderCode,
-      isSource(o.source) ? SOURCES[o.source].label : o.source,
+      labelSumber(o),
       tglJam(o.tanggal),
       o.customerName,
       o.phone ?? '',
@@ -50,7 +50,7 @@ export const POST = handle(async (req: Request) => {
       o.printCount,
       o.firstPrintedBy ?? '',
       o.firstPrintedAt ? tglJam(o.firstPrintedAt) : '',
-      o.batch.kode,
+      kodeBatch(o),
       o.syncStatus === 'SYNCED' ? 'OK' : o.syncStatus === 'FAILED' ? 'GAGAL' : '-',
     ]).alignment = { vertical: 'top', wrapText: true };
   }

@@ -1,7 +1,7 @@
 'use client';
 
 import Swal from 'sweetalert2';
-import { api, alertErr, toastOk } from '@/lib/client';
+import { api, alertErr, toastOk, uuid } from '@/lib/client';
 import { tglJam } from '@/lib/format';
 
 type Check = {
@@ -12,7 +12,7 @@ type Check = {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Buka PDF gabungan di iframe tersembunyi lalu panggil dialog cetak browser. */
-function printPdf(url: string) {
+export function printPdf(url: string) {
   const old = document.getElementById('gw-print-frame');
   old?.remove();
   const iframe = document.createElement('iframe');
@@ -73,7 +73,7 @@ export async function printResi(ids: number[], onDone?: () => void) {
       });
       if (!r.isConfirmed) return;
     }
-    const key = crypto.randomUUID();
+    const key = uuid();
     const commit = await api<{ jobId: number; count: number }>('/api/print', {
       method: 'POST',
       json: { mode: 'commit', ids: check.valid.map((v) => v.id), key, confirmReprint: pernah.length > 0 },
