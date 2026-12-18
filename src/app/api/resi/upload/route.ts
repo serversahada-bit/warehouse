@@ -18,8 +18,7 @@ export const POST = handle(async (req: Request) => {
 
   const r = await processResiUpload(file, me, target, key);
   if (r.status === 'FAILED') return ok(r, `Upload gagal: ${r.error}`);
-  const syncFail = r.sync?.filter((s) => !s.ok).length ?? 0;
-  return ok(r, `Selesai: ${r.matched} matched, ${r.unmatched} unmatched, ${r.failed} gagal baca${syncFail ? `, ${syncFail} gagal sinkron POS (bisa di-retry)` : ''}.`);
+  return ok(r, `Selesai: ${r.matched} matched, ${r.unmatched} unmatched, ${r.failed} gagal baca.`);
 });
 
 // Riwayat upload terakhir + hasil per halaman

@@ -1,23 +1,23 @@
-// Generate Order: ambil pesanan POS berstatus "processing" atau "ready_to_ship" (gudang yang dipilih) ke Data Rekap (staging).
-// ready_to_ship ikut ditarik karena di POS pesanan bisa langsung diubah ke Ready To Ship tanpa lewat processing.
+// Generate Order: ambil pesanan POS berstatus "ready_to_ship" (gudang yang dipilih) ke Data Rekap (staging).
+// Ready To Ship = Admin sudah mengisi nomor resi di POS. Pesanan processing belum ditarik. WMS tidak menulis resi / status ke POS.
 // - Kunci unik = sumber + id pesanan POS -> generate ulang tidak menduplikasi.
 // - Pesanan lama disegarkan (status POS, pelanggan, item). Batch tidak dibuat di sini, lihat batch.ts.
 // - Status WMS selalu mengikuti status POS (termasuk completed/cancelled/rts). Sumber perubahan:
 //   notifikasi langsung dari POS (/api/integration/pos-status), Generate Order, dan sinkron otomatis.
-// - Kalau POS mengembalikan pesanan ke "processing" padahal resi sudah terpasang, resi DILEPAS:
-//   pesanan kembali Waiting AWB (bisa upload resi ulang), file resi lama tetap di histori, dan resi
-//   yang dulu ditulis WMS ke POS ikut dihapus dari Data Pesanan POS. Histori cetak tidak disentuh.
+// - Kalau POS mengembalikan pesanan ke "processing" padahal resi sudah terpasang, resi DILEPAS di WMS saja:
+//   pesanan kembali Waiting AWB dan keluar dari daftar sampai Ready To Ship lagi, file resi lama tetap di histori.
+//   Data di POS tidak disentuh. Histori cetak tidak disentuh.
 // - Pesanan marketplace dikenali dari Order ID-nya, bukan ID POS: dihapus lalu di-import ulang di POS tetap pesanan yang sama.
 
 import prisma from './db';
 import { tglJam } from './format';
 import { resetScan } from './scan';
-import { fetchPosOrders, isSource, posOrderIdsByCode, releaseAwbInPos, sumberAktif, warehouseId, type PosOrder, type Source } from './pos';
+import { fetchPosOrders, isSource, posOrderIdsByCode, READY_STATUS, sumberAktif, warehouseId, type PosOrder, type Source } from './pos';
 import { MARKETPLACE, type Jenis } from './types';
 
 const FINAL_STATUS = ['completed', 'cancelled', 'rts'];
 /** Status pesanan POS yang ditarik masuk ke WMS. */
-export const PULL_STATUS = ['processing', 'ready_to_ship'];
+export const PULL_STATUS = [READY_STATUS];
 /** Pesanan berstatus final tetap diikuti selama ini (hari sejak tanggal pesanan) pada sinkron berkala. */
 const FOLLOW_FINAL_DAYS = 45;
 
@@ -73,23 +73,14 @@ function itemData(o: PosOrder) {
   }));
 }
 
-const stagedSelect = { id: true, source: true, posOrderId: true, orderCode: true, posStatus: true, awbNumber: true, activeResiId: true } as const;
-type StagedLite = { id: number; source: string; posOrderId: number; orderCode: string; posStatus: string; awbNumber: string | null; activeResiId: number | null };
+const stagedSelect = { id: true, source: true, posOrderId: true, orderCode: true, posStatus: true, awbNumber: true, activeResiId: true, scannedAt: true } as const;
+type StagedLite = { id: number; source: string; posOrderId: number; orderCode: string; posStatus: string; awbNumber: string | null; activeResiId: number | null; scannedAt: Date | null };
 const key = (s: string, id: number) => `${s}:${id}`;
 
-/** POS mengembalikan pesanan ke processing padahal resi sudah terpasang -> lepas resi (WMS + POS). */
+/** POS mengembalikan pesanan ke processing padahal resi sudah terpasang -> lepas resi (hanya di WMS). */
 async function releaseIfBackToProcessing(st: StagedLite, o: PosOrder): Promise<boolean> {
   if (o.order_status !== 'processing' || st.posStatus === 'processing' || !st.awbNumber) return false;
   const awb = st.awbNumber;
-  let posDihapus = 0;
-  let posGagal = '';
-  if (isSource(st.source)) {
-    try {
-      posDihapus = await releaseAwbInPos(st.source, st.posOrderId, awb);
-    } catch (e) {
-      posGagal = e instanceof Error ? e.message : String(e);
-    }
-  }
   await prisma.$transaction(async (tx) => {
     await tx.resiFile.updateMany({ where: { stagedOrderId: st.id, isActive: true }, data: { isActive: false, replacedAt: new Date() } });
     await tx.stagedOrder.update({
@@ -98,12 +89,11 @@ async function releaseIfBackToProcessing(st: StagedLite, o: PosOrder): Promise<b
         awbNumber: null, activeResiId: null, matchStatus: 'WAITING_AWB', syncStatus: 'NONE', syncError: null, syncedAt: null,
         matchNote:
           `Resi ${awb} dilepas otomatis ${tglJam(new Date())} WIB: status di POS dikembalikan dari ${st.posStatus} ke processing. ` +
-          `File resi lama tetap di histori.${posGagal ? ` Gagal menghapus resi di POS: ${posGagal}` : ''}`,
+          'File resi lama tetap di histori.',
       },
     });
     await resetScan(tx, st.id, `Resi ${awb} dilepas: pesanan kembali ke processing`);
   });
-  if (posDihapus && o.tracking_number === awb) o.tracking_number = null;
   st.awbNumber = null;
   st.activeResiId = null;
   return true;
@@ -133,7 +123,8 @@ async function refreshStaged(list: StagedLite[], known = new Map<string, PosOrde
     }
     if (!o) continue;
     if (await releaseIfBackToProcessing(st, o)) resiDilepas++;
-    if (o.order_status === 'processing') {
+    // Isi pesanan ikut disegarkan selama paketnya belum di-scan packing
+    if (o.order_status === 'processing' || (o.order_status === READY_STATUS && !st.scannedAt)) {
       await prisma.$transaction([
         prisma.stagedOrder.update({ where: { id: st.id }, data: headerData(o) }),
         prisma.stagedOrderItem.deleteMany({ where: { stagedOrderId: st.id } }),
@@ -224,7 +215,7 @@ export type PosChange = { source: string; id?: number; orderCode?: string };
 
 /**
  * Dipanggil saat POS memberi tahu status pesanan berubah: samakan status (dan lepas resi bila perlu)
- * hanya untuk pesanan itu. Pesanan yang belum ada di WMS ditarik lewat Generate (kalau processing/ready_to_ship di gudang ini).
+ * hanya untuk pesanan itu. Pesanan yang belum ada di WMS ditarik lewat Generate (kalau ready_to_ship di gudang ini).
  */
 export function syncFromPos(changes: PosChange[]) {
   return exclusive(async () => {

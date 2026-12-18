@@ -1,6 +1,6 @@
 'use client';
 
-import { Eye, Download, Printer, SkipForward, Undo2, Upload, FilePlus2, RefreshCw } from 'lucide-react';
+import { Eye, Download, Printer, SkipForward, Undo2, Upload, FilePlus2 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { Chip, Kebab, PosStatusBadge, type KebabItem } from '../ui';
 import { useUser } from '../UserContext';
@@ -26,7 +26,7 @@ export default function OrderTable({
   const canMatch = CAN.matchResi(user.role);
   const allChecked = !!selected && rows.length > 0 && rows.every((r) => selected.has(r.id));
 
-  const act = async (o: StagedOrder, action: 'skip' | 'unskip' | 'sync' | 'create_awb') => {
+  const act = async (o: StagedOrder, action: 'skip' | 'unskip' | 'create_awb') => {
     let alasan: string | undefined;
     if (action === 'skip') {
       const r = await Swal.fire({
@@ -59,7 +59,6 @@ export default function OrderTable({
         items.push({ label: 'Lewati', icon: <SkipForward size={15} />, onClick: () => act(o, 'skip') });
       }
       if (o.matchStatus === 'SKIPPED') items.push({ label: 'Proses Lagi', icon: <Undo2 size={15} />, onClick: () => act(o, 'unskip') });
-      if (o.syncStatus === 'FAILED') items.push({ label: 'Retry Sinkron POS', icon: <RefreshCw size={15} />, onClick: () => act(o, 'sync') });
     }
     return items;
   };
@@ -116,7 +115,6 @@ export default function OrderTable({
                 ) : (
                   <span className="text-amber-600 font-sans">{o.posStatus === 'ready_to_ship' ? 'Resi kosong, isi dulu di POS' : 'Resi belum tersedia'}</span>
                 )}
-                {o.syncStatus === 'FAILED' && <span className="block"><Chip status="SYNC_FAILED" /></span>}
               </td>
               <td>
                 <PosStatusBadge status={o.posStatus} />

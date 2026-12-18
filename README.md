@@ -9,8 +9,8 @@ Tema, logo, dan favicon sama dengan POS. Stack: Next.js 16.2 · React 19 · Pris
   WMS membaca/menulis langsung ke database POS (lintas database di server MySQL yang sama). Perubahan stok POS dan catatan
   WMS berjalan dalam **satu transaksi atomik**.
 - **Database WMS** (`greatwarehouse`) hanya menyimpan data milik WMS: request, RTS, Data Rekap (staging order), batch, resi, histori cetak, user.
-- Status pesanan POS hanya diubah WMS di dua titik: `processing → ready_to_ship` (resi matched) dan `shipped → rts` (retur). Selain itu yang ditulis ke POS hanya: stok gudang (+ riwayat), produk (Edit Produk saja; Tambah Produk dimatikan 2026-12-05, produk baru dibuat di POS),
-  dan `tracking_number` + referensi file resi di tabel `shipments*`.
+- WMS **tidak pernah menulis resi atau status pesanan ke POS** (sejak 2026-12-18). Admin mengisi resi dan mengubah status (Ready To Ship, Shipped, RTS) di POS, untuk Soscom maupun Marketplace. Yang ditulis WMS ke POS hanya: stok gudang (+ riwayat) dan produk (Edit Produk saja; Tambah Produk dimatikan 2026-12-05, produk baru dibuat di POS).
+  Kolom `wms_awb_*` di `shipments*` tetap ada tapi tidak diisi lagi.
 - POS sudah memotong stok saat order dibuat, jadi WMS **tidak** memotong stok lagi untuk order.
 
 ## Menjalankan
@@ -27,7 +27,6 @@ Tema, logo, dan favicon sama dengan POS. Stack: Next.js 16.2 · React 19 · Pris
 | `POS_DB_NAME` | database POS. **Saat pengembangan: `posphp_wms` (salinan sandbox, bukan data asli)** |
 | `POS_WAREHOUSE_ID` | gudang POS yang dikelola (1 = HERBIYON MADIUN) |
 | `POS_UPLOAD_ROOT` | folder upload POS (gambar produk) |
-| `POS_SYNC_ENABLED` | `1` aktif / `0` mati (mode uji: resi tidak ditulis ke POS) |
 | `WMS_SYNC_KEY` | kunci bersama untuk tombol Download Resi di POS |
 | `AUTO_GENERATE_MINUTES` | Generate Order otomatis tiap N menit (0 = mati) |
 
@@ -49,8 +48,8 @@ qty = request → APPROVED, qty < request → PARTIALLY_APPROVED (request ditutu
 Barang datang lebih dari request: approve sebatas request, kelebihannya dibuatkan request baru. Validasi `0 < approved ≤ request`, stok tidak boleh minus, approval ganda/serentak ditolak. Stok sebelum/sesudah tersimpan.
 
 **Inbound RTS** (`/inboundrts`, `src/lib/retur.ts`, `/api/rts`): satu data = satu paket. Resi (atau Order ID) di-scan, isi pesanan dibaca langsung dari POS, lalu tiap barang diisi jumlah good & bad.
-Leader yang input → langsung APPROVED: stok bertambah dan status POS `shipped → rts` dalam satu transaksi. Packer → PENDING sampai Leader approve (good/bad boleh dikoreksi, tercatat di catatan).
-Pesanan yang sudah `rts` di POS tetap bisa dicatat sekali, karena **Input Retur di POS tidak menambah stok**. Status lain, gudang lain, dan resi yang sudah pernah diretur (`ReturRts.kunci`) ditolak.
+Leader yang input → langsung APPROVED: stok bertambah. Packer → PENDING sampai Leader approve (good/bad boleh dikoreksi, tercatat di catatan).
+Status POS **tidak** diubah WMS: Admin mengubahnya ke RTS sendiri di POS. Pesanan harus `shipped` atau sudah `rts` di POS (dicek lagi saat disimpan / di-approve). Pesanan yang sudah `rts` tetap bisa dicatat sekali, karena **Input Retur di POS tidak menambah stok**. Status lain, gudang lain, dan resi yang sudah pernah diretur (`ReturRts.kunci`) ditolak.
 Jumlah kurang dari isi paket wajib ada keterangan. Resi yang tidak ada di POS → Tambah Retur Manual (hanya menambah stok). Retur yang sudah APPROVED tidak bisa dibatalkan; koreksinya lewat Outbound Request atau penyesuaian di POS.
 
 **Tersedia, Diproses, Total (fisik)** (`src/lib/stok.ts`, hanya `POS_WAREHOUSE_ID`): dihitung saat halaman dibuka, tidak disimpan.
@@ -78,18 +77,18 @@ sehingga dicocokkan lewat nama hadiah. Hadiah tampil berlabel HADIAH dan dihitun
 **Bundle** tidak punya stok sendiri: POS sudah memecahnya menjadi item produk saat pesanan dibuat.
 
 **Order & resi**:
-1. Generate Order (otomatis + tombol + notifikasi POS) menarik pesanan POS `processing` dan `ready_to_ship` (sumber orders / orders_cso / orders_crm) ke Data Rekap. Kunci unik = sumber + ID pesanan, jadi generate ulang tidak menduplikasi.
+1. Generate Order (otomatis + tombol + notifikasi POS) menarik pesanan POS **`ready_to_ship` saja** (sumber orders / orders_cso / orders_crm, dan marketplace) ke Data Rekap. Ready To Ship = Admin sudah mengisi resinya di POS; pesanan processing belum ditarik. Kunci unik = sumber + ID pesanan, jadi generate ulang tidak menduplikasi.
    Tombol Generate Order menarik gudang yang **dicentang** di halaman itu (daftar dari tabel `warehouses` POS, pilihan disimpan per user di browser). Generate otomatis & notifikasi POS hanya menarik pesanan baru dari `POS_WAREHOUSE_ID`.
    Halaman Generate Order punya dua jenis pesanan yang terpisah: **Soscom** (tiga sumber di atas) dan **Marketplace** (filter `jenis`). Masing-masing punya Belum / Sudah diproses, Upload Resi, dan PDF Gabungan sendiri; Label Generator hanya di Soscom.
-   **Marketplace** (`source = MP`): pesanan Shopee / TikTok / Lazada dari `marketplace_orders` POS. Semua akses tabelnya di `src/lib/pos.ts` karena susunannya berbeda (kurir & resi di tabel pesanan, tanpa hadiah, jam UTC). Resi dicocokkan lewat Order ID / nomor resi yang tercetak di halaman, dan nomor resi yang tercatat di POS wajib ada di halaman itu, jadi tidak tergantung format tiap ekspedisi. WMS hanya mengubah status POS (processing → ready_to_ship, shipped → rts), tidak pernah nomor resinya. Pesanan dikenali dari Order ID: dihapus lalu di-import ulang di POS tetap pesanan yang sama; yang dihapus dan tidak di-import lagi menjadi cancelled di WMS. Tanda **stok belum dipotong** = di-upload ke POS sebagai data saja.
+   **Marketplace** (`source = MP`): pesanan Shopee / TikTok / Lazada dari `marketplace_orders` POS. Semua akses tabelnya di `src/lib/pos.ts` karena susunannya berbeda (kurir & resi di tabel pesanan, tanpa hadiah, jam UTC). Resi dicocokkan lewat Order ID / nomor resi yang tercetak di halaman, dan nomor resi yang tercatat di POS wajib ada di halaman itu, jadi tidak tergantung format tiap ekspedisi. Admin mengubah statusnya ke Ready To Ship di POS sebelum ditarik; WMS tidak mengubah status maupun nomor resinya. Pesanan dikenali dari Order ID: dihapus lalu di-import ulang di POS tetap pesanan yang sama; yang dihapus dan tidak di-import lagi menjadi cancelled di WMS. Tanda **stok belum dipotong** = di-upload ke POS sebagai data saja.
    Stok, request, dan RTS tetap hanya untuk `POS_WAREHOUSE_ID`; RTS dengan resi milik pesanan gudang lain ditolak.
    Halaman Generate Order dibagi dua: **Belum diproses** dan **Sudah diproses** (resinya matched **atau** label internalnya sudah dibuat; filter `proses` di `src/lib/staged.ts`). **PDF Gabungan** ada di Sudah diproses dan memberi pilihan "yang belum dicetak saja" kalau ada resi yang sudah tercatat dicetak. Yang tercatat hanya Print Resi, bukan PDF yang diunduh lalu dicetak sendiri.
-2. Operator Resi upload PDF resi **J&T**, **Ninja**, **ID Express**, atau **JNE** (boleh beberapa file sekaligus, boleh banyak label per file). Begitu matched, resi langsung dibuatkan **satu PDF label A6** berisi resi + daftar produk & jumlah + pita peringatan, urut nomor resi (`src/lib/label.ts`, menggantikan Resi Matcher A6 di `ff-backend-main`). Dipakai juga oleh Print Resi. File resi asli tetap disimpan apa adanya; download PDF tidak mengubah status cetak. Kunci = **nomor resi di bawah barcode**, dicocokkan persis dengan resi yang tercatat di POS (semua gudang; milik pesanan lain/dobel → ditolak). Resi belum ada di POS → cadangan Order ID dari **Notes** (J&T) / **Keterangan** (Ninja), hanya untuk pesanan yang belum punya resi di POS. Resi di POS tidak pernah ditimpa.
+2. Operator Resi upload PDF resi **J&T**, **Ninja**, **ID Express**, atau **JNE** (boleh beberapa file sekaligus, boleh banyak label per file). Begitu matched, resi langsung dibuatkan **satu PDF label A6** berisi resi + daftar produk & jumlah + pita peringatan, urut nomor resi (`src/lib/label.ts`, menggantikan Resi Matcher A6 di `ff-backend-main`). Dipakai juga oleh Print Resi. File resi asli tetap disimpan apa adanya; download PDF tidak mengubah status cetak. Kunci = **nomor resi di bawah barcode**, dicocokkan persis dengan resi yang tercatat di POS (semua gudang; milik pesanan lain/dobel → ditolak). Resi belum ada di POS → ditolak (isi resinya di POS, ubah ke Ready To Ship, Generate, lalu upload lagi); tidak ada cadangan lewat Order ID, Order ID di **Notes** / **Keterangan** hanya dicatat sebagai info. Pesanan yang di POS belum Ready To Ship (pending / processing / problem) juga ditolak.
    Status: Matched / Unmatched (ID tidak ada, ambigu, kosong, resi duplikat, beda ekspedisi) / Upload Failed (tak terbaca). Pesanan: Waiting AWB / Matched / Skipped.
    **Label Generator** (tombol di halaman Generate Order, menggantikan Label Generator di `ff-backend-main`): label internal 105 × 148 mm untuk pesanan **Ready To Ship yang nomor resinya di POS diisi Order ID** (tanda tidak punya PDF resi) di gudang yang dicentang (`src/lib/labelGenerator.ts`, `/api/label`). Beda huruf besar/kecil dan spasi diabaikan (`jenisResiPos` di `src/lib/types.ts`). Resi yang kosong, atau yang bentuknya Order ID tapi bukan milik pesanan itu, hanya tampil sebagai peringatan dan tidak bisa dibuatkan label. Resi kurir diproses lewat Upload Resi. Setelah dikirim, Admin mengganti Order ID dengan resi asli di POS dan statusnya jadi Shipped, jadi label harus dibuat sebelum itu. Di Import Status POS, resi tanpa status otomatis menjadi Shipped. Daftarnya dipisah Belum berlabel / Sudah berlabel; pesanan dipilih lewat centang lalu jadi satu PDF. Status, resi, alamat, ongkir, catatan, dan barang dibaca langsung dari POS; alamat kosong tidak bisa dibuatkan label. Barcode & QR hanya berisi Order ID, jadi label bertuliskan "LABEL INTERNAL - BUKAN RESI KURIR". Status POS, status cetak, dan Rekap Harian tidak berubah; yang dicatat hanya batch `L…` dan `labelCount`, `labelLastAt`, `labelLastBy` di `StagedOrder`. Membuat label lagi untuk pesanan yang sama perlu konfirmasi. PDF tiap batch disimpan di `storage/label/` dan bisa diunduh ulang atau langsung dicetak dari Batch History tanpa membuat batch baru (tidak dihitung sebagai cetak resi).
-3. Resi matched → file per halaman disimpan, ditautkan, lalu disinkron ke POS (`shipments*.tracking_number`, `wms_awb_file_id`). Gagal sinkron → status "gagal sinkron" + Retry.
-   Resi matched + tersinkron → status pesanan POS **processing → ready_to_ship** (dan status WMS ikut).
-   Status WMS selalu mengikuti POS: POS memberi tahu WMS tiap status berubah (`/api/integration/pos-status`, kunci `WMS_SYNC_KEY`; di POS `src/lib/wmsNotify.ts`), plus sinkron otomatis sebagai cadangan. Kalau di POS dikembalikan ke **processing**, resi dilepas (WMS kembali Waiting AWB, resi di POS dikosongkan, file lama tetap di histori).
+3. Resi matched → file per halaman disimpan dan ditautkan ke pesanan. Tidak ada yang ditulis ke POS.
+   Status WMS selalu mengikuti POS: lewat Generate Order (tombol & otomatis), dan notifikasi POS (`/api/integration/pos-status`, kunci `WMS_SYNC_KEY`) kalau POS-nya mengirim. Kalau di POS dikembalikan ke **processing**, resi dilepas **di WMS saja** (kembali Waiting AWB dan keluar dari daftar sampai Ready To Ship lagi; data POS tidak disentuh, file lama tetap di histori).
+   Isi pesanan ikut disegarkan dari POS selama paketnya belum di-scan packing.
 4. Leader: **Batch History** & **Data All** (data sumber sama) → Export Excel, Download Resi (ZIP: hanya resi valid + RINGKASAN.txt), Print Resi, Cetak Rekap Data. Batch History punya centang gudang (disimpan per user): jumlah, Export, Download PDF Gabungan (resi + SKU & qty), ZIP, dan Print hanya untuk gudang yang dicentang, dipakai untuk menyerahkan resi ke tim gudang lain.
    **Batch** = satu klik Upload Resi (kode `R…`, semua file dalam satu klik) atau satu klik Generate Label (kode `L…`), berisi pesanan yang berhasil diproses (`src/lib/batch.ts`, tabel `BatchOrder`). Nomor urutnya satu deret per hari untuk kedua jenis (`R261215-001`, `L261215-002`, `R261215-003`). Upload tanpa resi matched tidak membuat batch. Generate Order tidak membuat batch; batch lamanya (`B…`) tetap di database tapi tidak ditampilkan. Batch History bisa disaring per tanggal batch (WIB).
    Pesanan yang sudah punya resi ditolak di Upload Resi; koreksi lewat **Upload Ulang Resi** di menu pesanan (jadi batch baru). Pesanan berlabel internal tetap boleh menerima resi asli.
@@ -105,7 +104,7 @@ sehingga dicocokkan lewat nama hadiah. Hadiah tampil berlabel HADIAH dan dihitun
 
 - `prisma/manual-migrations/20261202_add_wms_awb_columns.sql` — hanya **menambah** kolom `wms_awb_file_id`, `wms_awb_synced_at` ke `shipments`, `shipments_cso`, `shipments_crm`.
 - `src/app/api/olahan/route.ts` — Data Pesanan ikut membaca `wms_awb_file_id` (dicek dulu kolomnya ada, jadi aman di database lama).
-- `src/app/olahan/page.tsx` — tombol **Download Resi** di bawah nomor resi.
+- `src/app/olahan/page.tsx` — tombol **Download Resi** di bawah nomor resi (tidak muncul lagi untuk resi baru, karena `wms_awb_file_id` tidak diisi sejak 2026-12-18).
 - `src/app/api/olahan/resi/route.ts` — unduhan attachment (cek login POS → ambil file dari WMS pakai `WMS_SYNC_KEY`).
 - POS butuh env tambahan: `WMS_URL` (mis. `http://127.0.0.1:3100`) dan `WMS_SYNC_KEY` (sama dengan WMS).
 
@@ -113,15 +112,15 @@ sehingga dicocokkan lewat nama hadiah. Hadiah tampil berlabel HADIAH dan dihitun
 
 1. Backup database POS produksi.
 2. Jalankan migrasi `20261202_add_wms_awb_columns.sql` di database POS produksi (hanya menambah kolom).
-3. WMS: `POS_DB_NAME=<db produksi>`, `POS_SYNC_ENABLED=0` dulu → uji Generate Order (hanya membaca).
+3. WMS: `POS_DB_NAME=<db produksi>` → uji Generate Order (hanya membaca).
 4. Merge & deploy branch `wms-integration` POS, isi `WMS_URL` + `WMS_SYNC_KEY`.
-5. Nyalakan `POS_SYNC_ENABLED=1`. Terakhir baru pakai approval stok.
+5. Terakhir baru pakai approval stok. (`POS_SYNC_ENABLED` tidak dipakai lagi sejak 2026-12-18, boleh dihapus dari env.)
 
 Syarat: database WMS dan POS harus berada di server MySQL yang sama (dipakai untuk transaksi atomik lintas database).
 
 ## Keterbatasan yang masih ada
 
-- **Format resi Ninja asli belum diuji**: pembaca diuji dengan PDF label buatan (teks "Keterangan: <Order ID>" + resi `NV…`). Perlu contoh PDF resi Ninja asli untuk memastikan.
+- **Format resi Ninja asli belum diuji**: pembaca diuji dengan PDF label buatan (resi `NV…`). Perlu contoh PDF resi Ninja asli untuk memastikan.
 - **OCR belum ada**: PDF hasil scan/gambar tercatat Upload Failed (minta file asli dari dashboard Ninja).
 - **Buat Resi** butuh API resmi Ninja (akun + API key); tombolnya menjelaskan dependensi ini dan tidak membuat nomor fiktif.
 - Status cetak = perintah cetak yang dijalankan user; browser tidak bisa memastikan kertas benar-benar tercetak.

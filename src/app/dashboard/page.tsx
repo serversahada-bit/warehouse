@@ -16,8 +16,6 @@ type Data = {
   pesananBatal: number;
   pendingOpname: number;
   matchedUnprinted: number;
-  syncFailed: number;
-  syncFailedMp: number;
   stock: { id: number; kode: string | null; sku: string | null; nama: string; tersedia: number; diproses: number; batal: number; total: number; badStock: number }[];
 };
 
@@ -54,8 +52,6 @@ export default function DashboardPage() {
     data.pendingOpname > 0 && { href: '/stockopname', icon: <ClipboardCheck size={12} />, text: `${data.pendingOpname} selisih opname` },
     data.pesananBatal > 0 && { href: '/pesananbatal', icon: <PackageX size={12} />, text: `${data.pesananBatal} pesanan batal` },
     user.role === 'ADMIN_WH' && data.matchedUnprinted > 0 && { href: '/dataall?matchStatus=MATCHED&printStatus=NOT_PRINTED', icon: <Printer size={12} />, text: `${data.matchedUnprinted} resi siap dicetak` },
-    user.role !== 'ADMIN_OPS' && data.syncFailed > 0 && { href: '/generateorder?syncStatus=FAILED', icon: <RotateCcw size={12} />, text: `${data.syncFailed} resi gagal sinkron POS` },
-    user.role !== 'ADMIN_OPS' && data.syncFailedMp > 0 && { href: '/generateorder?jenis=MARKETPLACE&syncStatus=FAILED', icon: <RotateCcw size={12} />, text: `${data.syncFailedMp} resi marketplace gagal sinkron POS` },
   ].filter(Boolean) as { href: string; icon: React.ReactNode; text: string }[];
 
   return (
@@ -66,7 +62,7 @@ export default function DashboardPage() {
         <StatCard label="Retur To Sender" value={data.orders.rts} href={user.role === 'ADMIN_RESI' ? '/dashboard' : '/inboundrts'} icon={<RotateCcw size={30} strokeWidth={2.4} />} />
       </div>
       <StatCard label="Total Order" value={data.orders.total} href={orderHref('')} icon={<ShoppingBasket size={34} strokeWidth={2.2} />} wide />
-      <p className="m-0 -mt-2 text-xs text-[var(--text-muted)]">Order = pesanan POS berstatus Processing yang sudah di-Generate. Pending = menunggu resi (Waiting AWB), Shipping = resi sudah dicetak. Stok di bawah dibaca langsung dari POS.</p>
+      <p className="m-0 -mt-2 text-xs text-[var(--text-muted)]">Order = pesanan POS berstatus Ready To Ship yang sudah di-Generate. Pending = menunggu resi (Waiting AWB), Shipping = resi sudah dicetak. Stok di bawah dibaca langsung dari POS.</p>
 
       {tugas.length > 0 && (
         <div className="mcard px-5 py-3 flex flex-wrap gap-2 items-center">

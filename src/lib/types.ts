@@ -150,9 +150,6 @@ export type StagedOrder = {
   firstPrintedAt: string | null;
   firstPrintedBy: string | null;
   lastPrintedAt: string | null;
-  syncStatus: 'NONE' | 'SYNCED' | 'FAILED';
-  syncError: string | null;
-  syncedAt: string | null;
   marketplace: string | null; // 4 kolom ini hanya untuk pesanan marketplace
   storeName: string | null;
   mpStatus: string | null;
@@ -221,7 +218,7 @@ export type LabelOrder = {
 export type Warehouse = { id: number; name: string };
 
 export type StagedSummary = {
-  waiting: number; matched: number; skipped: number; notPrinted: number; printed: number; reprinted: number; syncFailed: number;
+  waiting: number; matched: number; skipped: number; notPrinted: number; printed: number; reprinted: number;
   belum: number; sudah: number; belumResi: number; // tidak tergantung filter `proses`
   matchedBelumCetak: number;
 };

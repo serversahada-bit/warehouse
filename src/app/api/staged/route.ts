@@ -14,12 +14,11 @@ export const GET = handle(async (req: Request) => {
   const page = Math.max(1, Number(sp.get('page')) || 1);
   const size = Math.min(200, Math.max(10, Number(sp.get('size')) || 50));
 
-  const [rows, total, byMatch, byPrint, syncFailed, belum, sudah, belumResi, matchedBelumCetak, warehouses] = await Promise.all([
+  const [rows, total, byMatch, byPrint, belum, sudah, belumResi, matchedBelumCetak, warehouses] = await Promise.all([
     prisma.stagedOrder.findMany({ where, include: stagedInclude, orderBy: [{ tanggal: 'desc' }, { id: 'desc' }], skip: (page - 1) * size, take: size }),
     prisma.stagedOrder.count({ where }),
     prisma.stagedOrder.groupBy({ by: ['matchStatus'], where, _count: { _all: true } }),
     prisma.stagedOrder.groupBy({ by: ['printStatus'], where, _count: { _all: true } }),
-    prisma.stagedOrder.count({ where: { ...tanpaProses, syncStatus: 'FAILED' } }),
     prisma.stagedOrder.count({ where: stagedWhere({ ...filter, proses: 'BELUM' }) }),
     prisma.stagedOrder.count({ where: stagedWhere({ ...filter, proses: 'SUDAH' }) }),
     // Yang resinya = Order ID memakai label internal, jadi tidak menunggu PDF
@@ -44,7 +43,6 @@ export const GET = handle(async (req: Request) => {
       notPrinted: c(byPrint, 'NOT_PRINTED', 'printStatus'),
       printed: c(byPrint, 'PRINTED', 'printStatus'),
       reprinted: c(byPrint, 'REPRINTED', 'printStatus'),
-      syncFailed,
       belum,
       sudah,
       belumResi,
