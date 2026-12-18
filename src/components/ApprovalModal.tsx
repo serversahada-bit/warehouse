@@ -1,56 +1,37 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Modal, ModalButtons, Field, PcsInput } from './ui';
 import { api, alertErr, toastOk } from '@/lib/client';
-import { todayInput } from '@/lib/format';
+import { angka, todayInput } from '@/lib/format';
+import type { StockRequest } from '@/lib/types';
 
 /**
- * Approval (mockup: Quantity, Tanggal, Status Approved/reject) + aturan spesifikasi:
- *  - Approve dengan qty < request => PARTIALLY APPROVED (request ditutup)
- *  - 0 < qty <= qty request
- *  - Reject wajib alasan, stok tidak berubah
+ * Approval Inbound/Outbound Request oleh Leader:
+ *  - Approve: isi jumlah fisik. Kurang dari request => PARTIALLY APPROVED (request ditutup).
+ *  - Jumlah fisik lebih dari request => approve sebatas request, kelebihannya dibuatkan request baru oleh Admin OPS.
+ *  - Reject: seluruh request ditolak, wajib alasan, stok tidak berubah.
  */
-export default function ApprovalModal({
-  open, title, info, qtyRequest, endpoint, approvedLabel = 'Approved', rejectLabel = 'Reject', partial = true, onClose, onDone,
-}: {
-  open: boolean;
-  title: string;
-  info?: React.ReactNode;
-  qtyRequest: number;
-  endpoint: string;
-  approvedLabel?: string;
-  rejectLabel?: string;
-  partial?: boolean;
-  onClose: () => void;
-  onDone: () => void;
+export default function ApprovalModal({ r, action, stok, onClose, onDone }: {
+  r: StockRequest; action: 'APPROVE' | 'REJECT'; stok?: number; onClose: () => void; onDone: () => void;
 }) {
-  const [qty, setQty] = useState('');
+  const inbound = r.tipe === 'INBOUND';
+  const reject = action === 'REJECT';
+  const [qty, setQty] = useState(inbound ? '' : String(r.qtyRequest)); // inbound dikosongkan supaya barangnya benar-benar dihitung
   const [tanggal, setTanggal] = useState(todayInput());
-  const [action, setAction] = useState('');
   const [alasan, setAlasan] = useState('');
   const [catatan, setCatatan] = useState('');
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    setQty(String(qtyRequest));
-    setTanggal(todayInput());
-    setAction('');
-    setAlasan('');
-    setCatatan('');
-  }, [open, qtyRequest]);
-
-  if (!open) return null;
   const q = Number(qty);
-  const qtyValid = Number.isInteger(q) && q > 0 && q <= qtyRequest;
-  const isReject = action === 'REJECT';
+  const lebih = q - r.qtyRequest;
+  const qtyValid = Number.isInteger(q) && q > 0 && lebih <= 0;
 
   const submit = async () => {
     setSaving(true);
     try {
-      const r = await api(endpoint, { method: 'PATCH', json: { action, qty: q, tanggal, catatan, alasan } });
-      toastOk(r.message);
+      const res = await api(`/api/requests/${r.id}`, { method: 'PATCH', json: { action, qty: q, tanggal, catatan, alasan } });
+      toastOk(res.message);
       onClose();
       onDone();
     } catch (err) {
@@ -60,39 +41,45 @@ export default function ApprovalModal({
     }
   };
 
-  const disabled = !action || (isReject ? (partial && !alasan.trim()) : !qtyValid);
-
   return (
-    <Modal open title={title} onClose={onClose} footer={<ModalButtons onCancel={onClose} onOk={submit} busy={saving} disabled={disabled} />}>
-      {info && <div className="text-sm text-[var(--text-soft)]">{info}</div>}
-      <Field label="Status :">
-        <select className="form-input" value={action} onChange={(e) => setAction(e.target.value)}>
-          <option value="">Approved / reject</option>
-          <option value="APPROVE">{approvedLabel}</option>
-          <option value="REJECT">{rejectLabel}</option>
-        </select>
-      </Field>
-      {(!isReject || !partial) && (
-        <Field
-          label={partial ? 'Quantity aktual yang disetujui :' : 'Quantity :'}
-          hint={partial ? `Request ${qtyRequest} pcs. Isi sesuai barang aktual — kurang dari request = Partially Approved.` : undefined}
-        >
-          <PcsInput value={qty} max={qtyRequest} onChange={(e) => setQty(e.target.value)} />
-          {qty && !qtyValid && <span className="block mt-1 text-xs text-red-600">Harus 1 sampai {qtyRequest}.</span>}
-          {partial && action === 'APPROVE' && qtyValid && q < qtyRequest && (
-            <span className="block mt-1 text-xs font-bold text-sky-700">→ PARTIALLY APPROVED ({q}/{qtyRequest}). Sisa bisa diajukan request baru.</span>
+    <Modal
+      open
+      title={`${reject ? 'Reject' : 'Approve'} ${inbound ? 'Inbound' : 'Outbound'} Request`}
+      onClose={onClose}
+      footer={<ModalButtons onCancel={onClose} onOk={submit} okLabel={reject ? 'Reject semua' : 'Approve'} busy={saving} disabled={reject ? !alasan.trim() : !qtyValid} />}
+    >
+      <div className="text-sm text-[var(--text-soft)]">
+        <b className="font-mono">{r.kode}</b> · <span className="uppercase">{r.productName}</span> · diminta {angka(r.qtyRequest)} pcs oleh {r.requestedBy.name}
+        {r.resiNopol && <span className="block">Resi / Nopol: <b>{r.resiNopol}</b></span>}
+        {stok !== undefined && <span className="block">Good stock POS sekarang: <b>{angka(stok)}</b> pcs</span>}
+      </div>
+      {reject ? (
+        <Field label="Alasan penolakan * :" hint="Seluruh request ditolak, stok tidak berubah.">
+          <input className="form-input" value={alasan} onChange={(e) => setAlasan(e.target.value)} placeholder="Contoh: barang tidak datang / kemasan rusak" autoFocus />
+        </Field>
+      ) : (
+        <div>
+          <Field label={inbound ? 'Quantity Kedatangan :' : 'Quantity yang keluar :'} hint={`Isi sesuai hitungan fisik. Request ${angka(r.qtyRequest)} pcs.`}>
+            <PcsInput value={qty} max={r.qtyRequest} onChange={(e) => setQty(e.target.value)} autoFocus />
+          </Field>
+          {qty !== '' && !qtyValid && (
+            <p className="m-0 mt-1 text-xs font-bold text-red-600" role="alert">
+              {lebih > 0
+                ? `Lebih ${angka(lebih)} pcs dari request. Approve ${angka(r.qtyRequest)}, lalu minta Admin OPS membuat ${inbound ? 'inbound' : 'outbound'} baru untuk ${angka(lebih)} pcs itu.`
+                : `Harus angka bulat 1 sampai ${angka(r.qtyRequest)}.`}
+            </p>
           )}
-        </Field>
-      )}
-      {isReject && partial && (
-        <Field label="Alasan penolakan * :">
-          <input className="form-input" value={alasan} onChange={(e) => setAlasan(e.target.value)} placeholder="Contoh: barang tidak datang / kemasan rusak" />
-        </Field>
+          {qtyValid && lebih < 0 && (
+            <p className="m-0 mt-1 text-xs font-bold text-sky-700">
+              Kurang {angka(-lebih)} pcs, status jadi PARTIALLY APPROVED dan request ditutup. Kalau sisanya menyusul, Admin OPS membuat request baru.
+            </p>
+          )}
+        </div>
       )}
       <Field label="Tanggal :">
         <input type="date" className="form-input" value={tanggal} onChange={(e) => setTanggal(e.target.value)} />
       </Field>
-      <Field label="Catatan (opsional)">
+      <Field label="Catatan (opsional) :">
         <input className="form-input" value={catatan} onChange={(e) => setCatatan(e.target.value)} />
       </Field>
     </Modal>

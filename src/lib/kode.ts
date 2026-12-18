@@ -10,15 +10,12 @@ export function yymmdd(d = new Date()): string {
 type Tx = Prisma.TransactionClient;
 
 /**
- * Kode request/retur: YYMMDD + prefix + kode produk + urut 2 digit.
- * Contoh: 261125IBGMP01, 261125OBGM02, 261110IBRTSGM01.
+ * Kode request: YYMMDD + prefix + kode produk + urut 2 digit.
+ * Contoh: 261125IBGMP01, 261125OBGM02.
  */
-export async function nextStockKode(tx: Tx, prefix: 'IB' | 'OB' | 'IBRTS', kodeProduk: string): Promise<string> {
+export async function nextStockKode(tx: Tx, prefix: 'IB' | 'OB', kodeProduk: string): Promise<string> {
   const base = `${yymmdd()}${prefix}${kodeProduk}`;
-  const isRts = prefix === 'IBRTS';
-  const existing = isRts
-    ? await tx.returRts.findMany({ where: { kode: { startsWith: base } }, select: { kode: true } })
-    : await tx.stockRequest.findMany({ where: { kode: { startsWith: base } }, select: { kode: true } });
+  const existing = await tx.stockRequest.findMany({ where: { kode: { startsWith: base } }, select: { kode: true } });
   // startsWith "…IBGM" juga cocok dengan "…IBGMP", jadi saring yang sisanya murni angka.
   const nums = existing
     .map((r) => r.kode.slice(base.length))
@@ -26,6 +23,18 @@ export async function nextStockKode(tx: Tx, prefix: 'IB' | 'OB' | 'IBRTS', kodeP
     .map(Number);
   const next = (nums.length ? Math.max(...nums) : 0) + 1;
   return `${base}${String(next).padStart(2, '0')}`;
+}
+
+/** Kode retur, satu per paket: 261216IBRTS-001. */
+export async function nextReturKode(tx: Tx): Promise<string> {
+  return nextNomorHarian('IBRTS', (awal) => tx.returRts.findMany({ where: { kode: { startsWith: awal } }, select: { kode: true } }));
+}
+
+/** Nomor urut per hari dengan awalan dokumen: 261216OPN-001. `cari` mengembalikan kode yang sudah dipakai dengan awalan itu. */
+export async function nextNomorHarian(prefix: string, cari: (awal: string) => Promise<{ kode: string | null }[]>): Promise<string> {
+  const awal = `${yymmdd()}${prefix}-`;
+  const next = Math.max(0, ...(await cari(awal)).map((r) => Number(r.kode?.slice(awal.length)) || 0)) + 1;
+  return `${awal}${String(next).padStart(3, '0')}`;
 }
 
 /**

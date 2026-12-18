@@ -8,7 +8,7 @@ import OrderDetailModal from '@/components/orders/OrderDetailModal';
 import BulkActions from '@/components/orders/BulkActions';
 import Pager from '@/components/orders/Pager';
 import { api, alertErr } from '@/lib/client';
-import type { Batch, StagedOrder, StagedSummary } from '@/lib/types';
+import { SUMBER_BATCH_LABEL, type Batch, type StagedOrder, type StagedSummary } from '@/lib/types';
 
 type ListData = { rows: StagedOrder[]; total: number; page: number; size: number; summary: StagedSummary };
 const EMPTY = { q: '', dari: '', sampai: '', batchId: '', posStatus: '', matchStatus: '', printStatus: '' };
@@ -71,7 +71,7 @@ function DataAllPage() {
             <Field label="Batch">
               <select className="form-input" value={filter.batchId} onChange={setF('batchId')}>
                 <option value="">Semua batch</option>
-                {batches.map((b) => <option key={b.id} value={b.id}>{b.kode} ({b.total})</option>)}
+                {batches.map((b) => <option key={b.id} value={b.id}>{b.kode} · {SUMBER_BATCH_LABEL[b.sumber]} ({b.total})</option>)}
               </select>
             </Field>
             <Field label="Status pesanan (POS)">

@@ -9,10 +9,11 @@ import { printResi } from './printFlow';
  * Aksi massal untuk pesanan terpilih, atau semua sesuai filter kalau tidak ada yang dipilih.
  * Export Excel & Download Resi tidak mengubah status cetak. Print Resi mencatat First Print / Reprint.
  */
-export default function BulkActions({ selected, filter, total, onPrinted, onClear }: {
+export default function BulkActions({ selected, filter, total, tanpaResi, onPrinted, onClear }: {
   selected: number[];
   filter: StagedFilter;
   total: number;
+  tanpaResi?: boolean; // batch Label Generator: tidak ada resi untuk di-download / dicetak
   onPrinted: () => void;
   onClear?: () => void;
 }) {
@@ -53,13 +54,13 @@ export default function BulkActions({ selected, filter, total, onPrinted, onClea
         onClick={() => downloadPost('/api/staged/export', body, 'data-pesanan.xlsx').catch(alertErr)}>
         <FileSpreadsheet size={14} /> Export Excel
       </button>
-      <button className="btn btn--secondary btn--sm" disabled={!total && !pakaiPilihan}
+      {!tanpaResi && <button className="btn btn--secondary btn--sm" disabled={!total && !pakaiPilihan}
         onClick={() => downloadPost('/api/resi/download', body, 'resi.zip').catch(alertErr)}>
         <Download size={14} /> Download Resi
-      </button>
-      <button className="btn btn--blue btn--sm" disabled={!total && !pakaiPilihan} onClick={printAll}>
+      </button>}
+      {!tanpaResi && <button className="btn btn--blue btn--sm" disabled={!total && !pakaiPilihan} onClick={printAll}>
         <Printer size={14} /> Print Resi
-      </button>
+      </button>}
       <button className="btn btn--secondary btn--sm" disabled={!total && !pakaiPilihan} onClick={cetakRekap}>
         <ListOrdered size={14} /> Cetak Rekap Data
       </button>

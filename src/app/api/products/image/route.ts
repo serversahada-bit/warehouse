@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { handle, requireUser } from '@/lib/auth';
+import { ROLES } from '@/lib/access';
 
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
 
 // Tampilkan gambar produk yang disimpan POS (image_url = /uploads/products/xxx.jpg)
 export const GET = handle(async (req: Request) => {
-  await requireUser();
+  await requireUser(ROLES.KANTOR);
   const url = new URL(req.url).searchParams.get('u') ?? '';
   const m = url.match(/^\/uploads\/products\/([\w.-]+)$/);
   const root = process.env.POS_UPLOAD_ROOT?.trim();

@@ -6,7 +6,7 @@ import { ROLES } from '@/lib/access';
 
 type Ctx = { params: Promise<{ id: string }> };
 
-// Detail pesanan: item, histori file resi, histori matching, histori cetak
+// Detail pesanan: item, histori file resi, histori matching, histori cetak, histori scan packing
 export const GET = handle(async (_req: Request, ctx: Ctx) => {
   await requireUser(ROLES.RESI_WH);
   const id = Number((await ctx.params).id);
@@ -17,6 +17,7 @@ export const GET = handle(async (_req: Request, ctx: Ctx) => {
       resiFiles: { orderBy: { createdAt: 'desc' }, include: { createdBy: { select: { username: true } } } },
       uploadItems: { orderBy: { createdAt: 'desc' }, take: 30, include: { upload: { select: { namaFile: true, uploadedBy: { select: { username: true } } } } } },
       printEvents: { orderBy: { createdAt: 'asc' } },
+      scanEvents: { orderBy: { id: 'asc' } },
     },
   });
   if (!o) return fail('Pesanan tidak ditemukan.', 404);
@@ -24,7 +25,7 @@ export const GET = handle(async (_req: Request, ctx: Ctx) => {
 });
 
 // Aksi pesanan:
-//  skip       : Lewati dari proses batch (TIDAK membatalkan pesanan di POS)
+//  skip       : Lewati dari proses resi (TIDAK membatalkan pesanan di POS)
 //  unskip     : proses kembali
 //  sync       : ulangi sinkron resi ke POS (aman diulang)
 //  create_awb : Buat Resi lewat integrasi resmi Ninja (belum tersedia)

@@ -53,8 +53,8 @@ export default function HadiahPage() {
       { label: 'Download History Stock', icon: <Download size={15} />, onClick: () => downloadFile(`/api/gifts/${g.id}/history`, `history-hadiah-${g.id}.xlsx`).catch(alertErr) },
     ];
     if (isOps && g.status === 'active') {
+      if (!g.linked_product) items.push({ label: 'Inbound Stock', icon: <Plus size={15} />, onClick: () => setReqModal({ tipe: 'INBOUND', item: asItem(g) }) });
       items.push(
-        { label: 'Inbound Stock', icon: <Plus size={15} />, onClick: () => setReqModal({ tipe: 'INBOUND', item: asItem(g) }) },
         { label: 'Outbound Stock', icon: <Minus size={15} />, onClick: () => setReqModal({ tipe: 'OUTBOUND', item: asItem(g) }) },
       );
     } else if (!isOps) {
@@ -106,7 +106,9 @@ export default function HadiahPage() {
                 <th>Nama Hadiah</th>
                 <th>SKU</th>
                 <th className="!text-right">Berat</th>
-                <th className="!text-right">Good Stock</th>
+                <th className="!text-right" title="Stok POS, masih bisa dipakai">Tersedia</th>
+                <th className="!text-right" title="Sudah dipesan, paketnya belum di-scan">Diproses</th>
+                <th className="!text-right" title="Yang seharusnya ada di rak">Total (fisik)</th>
                 <th className="!text-right">Bad Stock</th>
                 <th style={{ width: 48 }} />
               </tr>
@@ -117,10 +119,13 @@ export default function HadiahPage() {
                   <td className="wrap font-semibold">
                     {g.gift_name}
                     {g.status === 'inactive' && <span className="badge badge--cancel ml-2">TIDAK AKTIF</span>}
+                    {g.linked_product && <span className="block text-xs font-normal text-purple-700">Stok dari produk {g.linked_product}, ditambah lewat Alokasi Hadiah di POS</span>}
                   </td>
                   <td className="wrap text-xs text-[var(--text-soft)] break-all">{g.sku ?? '-'}</td>
                   <td className="!text-right">{angka(g.weight_gram)} g</td>
                   <td className={`!text-right font-bold ${g.stock <= 0 ? 'text-red-600' : ''}`}>{angka(g.stock)}</td>
+                  <td className="!text-right">{g.diproses ? angka(g.diproses) : '-'}{g.batal > 0 && <span className="block text-xs text-amber-700">+ {angka(g.batal)} batal</span>}</td>
+                  <td className="!text-right font-bold">{angka(g.total)}</td>
                   <td className="!text-right">{g.bad_stock ? angka(g.bad_stock) : '-'}</td>
                   <td><Kebab items={menuFor(g)} /></td>
                 </tr>
@@ -128,6 +133,8 @@ export default function HadiahPage() {
               <tr>
                 <td colSpan={3} className="font-extrabold">TOTAL ({gifts.length} hadiah)</td>
                 <td className="!text-right font-extrabold">{angka(totalGood)}</td>
+                <td className="!text-right font-extrabold">{angka(gifts.reduce((n, g) => n + g.diproses, 0))}</td>
+                <td className="!text-right font-extrabold">{angka(gifts.reduce((n, g) => n + g.total, 0))}</td>
                 <td className="!text-right font-extrabold">{angka(totalBad)}</td>
                 <td />
               </tr>
@@ -136,7 +143,7 @@ export default function HadiahPage() {
         </div>
       )}
 
-      <StockRequestModal state={reqModal} onClose={() => setReqModal(null)} onDone={load} />
+      <StockRequestModal state={reqModal} gudang={gudang} onClose={() => setReqModal(null)} onDone={load} />
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Download, Plus, Minus, Pencil, Building2, ArrowDownToLine, ArrowUpFromLine, Boxes, PackageX } from 'lucide-react';
+import { Download, Plus, Minus, Pencil, Building2, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 import { ActionBar, FilterButton, Loading, Empty, Kebab, type KebabItem, Field, Cells } from '@/components/ui';
 import StockRequestModal, { type StockReqTarget } from '@/components/StockRequestModal';
 import { useUser } from '@/components/UserContext';
@@ -10,6 +10,7 @@ import { api, alertErr, downloadFile } from '@/lib/client';
 import { CAN } from '@/lib/access';
 import { angka } from '@/lib/format';
 import type { Product } from '@/lib/types';
+import StokRinci from '@/components/StokRinci';
 import ProductFormModal, { productImageSrc } from './ProductFormModal';
 
 const asItem = (p: Product) => ({ itemType: 'product' as const, id: p.id, name: p.product_name, sku: p.sku, stock: p.stock });
@@ -108,12 +109,6 @@ export default function ProductPage() {
                   {p.status === 'inactive' && <span className="badge badge--cancel">TIDAK AKTIF</span>}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="chip chip--approved" title="Good stock (produk bagus)">
-                    <Boxes size={14} /> Good {angka(p.stock)} Pcs
-                  </span>
-                  <span className={`chip ${p.bad_stock > 0 ? 'chip--rejected' : 'chip--cancel'}`} title="Bad stock (produk rusak)">
-                    <PackageX size={14} /> Bad {angka(p.bad_stock)} Pcs
-                  </span>
                   <Kebab items={menuFor(p)} />
                 </div>
               </div>
@@ -125,6 +120,7 @@ export default function ProductPage() {
                     <p className="m-0 mt-0.5 text-sm text-[#3b0764] flex items-center gap-1"><Building2 size={15} /> {gudang || 'Gudang'}</p>
                   </div>
                 </div>
+                <StokRinci s={p} />
                 <Cells
                   cells={[
                     { label: 'SKU', value: p.sku ?? '-' },
@@ -140,7 +136,7 @@ export default function ProductPage() {
         </div>
       )}
 
-      <StockRequestModal state={reqModal} onClose={() => setReqModal(null)} onDone={load} />
+      <StockRequestModal state={reqModal} gudang={gudang} onClose={() => setReqModal(null)} onDone={load} />
       <ProductFormModal
         open={form.open}
         product={form.product}

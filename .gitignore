@@ -65,3 +65,8 @@ next-env.d.ts
 
 # local backups
 *.bak-*
+
+# backup database & arsip (berisi data asli pelanggan) - jangan pernah di-push
+*.sql
+*.sql.gz
+*.zip

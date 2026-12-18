@@ -1,8 +1,10 @@
 import { handle, ok, requireUser } from '@/lib/auth';
-import { posDbName, syncEnabled, warehouseInfo } from '@/lib/pos';
+import { ROLES } from '@/lib/access';
+import { listWarehouses, posDbName, syncEnabled, warehouseInfo } from '@/lib/pos';
 
-// Info integrasi untuk ditampilkan di UI (gudang aktif, database POS, status saklar sinkron)
+// Info integrasi untuk ditampilkan di UI (gudang aktif, semua gudang POS, database POS, status saklar sinkron)
 export const GET = handle(async () => {
-  await requireUser();
-  return ok({ warehouse: await warehouseInfo(), posDb: posDbName(), syncEnabled: syncEnabled() });
+  await requireUser(ROLES.KANTOR);
+  const [warehouse, warehouses] = await Promise.all([warehouseInfo(), listWarehouses()]);
+  return ok({ warehouse, warehouses, posDb: posDbName(), syncEnabled: syncEnabled() });
 });

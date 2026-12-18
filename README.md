@@ -9,7 +9,7 @@ Tema, logo, dan favicon sama dengan POS. Stack: Next.js 16.2 · React 19 · Pris
   WMS membaca/menulis langsung ke database POS (lintas database di server MySQL yang sama). Perubahan stok POS dan catatan
   WMS berjalan dalam **satu transaksi atomik**.
 - **Database WMS** (`greatwarehouse`) hanya menyimpan data milik WMS: request, RTS, Data Rekap (staging order), batch, resi, histori cetak, user.
-- WMS **tidak** mengubah status pesanan POS. Yang ditulis ke POS hanya: stok gudang (+ riwayat), produk (Edit Produk saja; Tambah Produk dimatikan 2026-12-05, produk baru dibuat di POS),
+- Status pesanan POS hanya diubah WMS di dua titik: `processing → ready_to_ship` (resi matched) dan `shipped → rts` (retur). Selain itu yang ditulis ke POS hanya: stok gudang (+ riwayat), produk (Edit Produk saja; Tambah Produk dimatikan 2026-12-05, produk baru dibuat di POS),
   dan `tracking_number` + referensi file resi di tabel `shipments*`.
 - POS sudah memotong stok saat order dibuat, jadi WMS **tidak** memotong stok lagi untuk order.
 
@@ -35,37 +35,71 @@ Tema, logo, dan favicon sama dengan POS. Stack: Next.js 16.2 · React 19 · Pris
 
 | Username | Peran | Akses |
 |---|---|---|
-| danu | Leader Warehouse | approval request & RTS, Generate Order, Batch History, Data All, export/download/cetak resi, user |
+| danu | Leader Warehouse | approval request, retur & selisih opname, Pesanan Batal, scan retur, Serah Terima Kurir, Generate Order, Batch History, Data All, export/download/cetak resi, Scan Packing, user |
 | erma | Admin OPS (requester) | Inbound/Outbound Request + riwayat pengajuan miliknya |
 | intan | Operator Resi | Generate Order, Data Rekap, upload & matching resi, upload ulang, lewati |
+| *(dibuat Leader)* | Packer | Scan Packing, Serah Terima Kurir, Stock Opname (mengisi hitungan), scan retur di Inbound RTS (perlu approval Leader), Profil; buat satu akun per orang di Management User |
 
 Hak akses diatur per peran di `src/lib/access.ts` dan divalidasi ulang di setiap API (bukan berdasarkan nama user).
 
 ## Alur
 
-**Stok**: Requester membuat request (PENDING, stok tetap) → Leader approve sesuai barang aktual:
+**Stok**: Requester membuat request dari tombol di halaman Inbound/Outbound Req, atau menu ⋮ di Produk/Hadiah (PENDING, stok tetap) → Leader approve sesuai barang aktual (Quantity Kedatangan):
 qty = request → APPROVED, qty < request → PARTIALLY_APPROVED (request ditutup), Reject → wajib alasan, stok tetap.
-Validasi `0 < approved ≤ request`, stok tidak boleh minus, approval ganda/serentak ditolak. Stok sebelum/sesudah tersimpan.
+Barang datang lebih dari request: approve sebatas request, kelebihannya dibuatkan request baru. Validasi `0 < approved ≤ request`, stok tidak boleh minus, approval ganda/serentak ditolak. Stok sebelum/sesudah tersimpan.
 
-**Inbound RTS**: input → PENDING → Approval: Approved = produk bagus (good stock), Reject = produk rusak (bad stock).
+**Inbound RTS** (`/inboundrts`, `src/lib/retur.ts`, `/api/rts`): satu data = satu paket. Resi (atau Order ID) di-scan, isi pesanan dibaca langsung dari POS, lalu tiap barang diisi jumlah good & bad.
+Leader yang input → langsung APPROVED: stok bertambah dan status POS `shipped → rts` dalam satu transaksi. Packer → PENDING sampai Leader approve (good/bad boleh dikoreksi, tercatat di catatan).
+Pesanan yang sudah `rts` di POS tetap bisa dicatat sekali, karena **Input Retur di POS tidak menambah stok**. Status lain, gudang lain, dan resi yang sudah pernah diretur (`ReturRts.kunci`) ditolak.
+Jumlah kurang dari isi paket wajib ada keterangan. Resi yang tidak ada di POS → Tambah Retur Manual (hanya menambah stok). Retur yang sudah APPROVED tidak bisa dibatalkan; koreksinya lewat Outbound Request atau penyesuaian di POS.
+
+**Tersedia, Diproses, Total (fisik)** (`src/lib/stok.ts`, hanya `POS_WAREHOUSE_ID`): dihitung saat halaman dibuka, tidak disimpan.
+- **Tersedia** = stok POS. POS memotongnya saat pesanan dibuat.
+- **Diproses** = isi pesanan pending / paid / processing / ready_to_ship / problem yang paketnya belum di-scan di Scan Packing. Pesanan marketplace hanya dihitung kalau stoknya dipotong POS (`stock_state = deducted`) dan statusnya pending / processing / ready_to_ship.
+- **Batal** = isi pesanan cancelled yang belum di-scan dan belum dikembalikan ke stok.
+- **Total (fisik)** = Tersedia + Diproses + Batal, yaitu yang seharusnya ada di rak. Berkurang saat paket di-scan, bukan saat pesanan dibuat. Pesanan shipped / completed / rts dianggap sudah keluar walau tidak di-scan; daftarnya di Serah Terima Kurir, tab Lupa di-scan (14 hari terakhir).
+
+Titik awal: saat pertama dijalankan, semua pesanan lama yang sudah shipped / completed / rts / cancelled dicatat sekali di `StokPesanan` supaya tidak ikut dihitung. Selisih lama dibereskan lewat opname pertama.
+
+**Pesanan Batal** (`/pesananbatal`, Leader; `src/lib/batal.ts`): pembatalan di POS tidak mengembalikan stok, jadi Leader mengecek barangnya lalu Kembalikan ke stok, atau Barang tidak ada (wajib keterangan). Tiap pesanan hanya bisa diproses sekali (`StokPesanan.kunci`). Kalau pesanannya diaktifkan lagi di POS setelah dikembalikan, muncul peringatan dengan tombol Potong lagi. Pesanan marketplace tidak masuk ke sini: POS mengembalikan stoknya sendiri saat dibatalkan sebelum dikirim.
+
+**Stock Opname** (`/stockopname`, `src/lib/opname.ts`): Packer atau Leader mengisi hitungan fisik good & bad; angka sistem baru tampil setelah hitungan diisi. Good dibandingkan dengan Total (fisik). Barang yang dikosongkan tidak ikut diopname, dan tiap selisih wajib ada keterangan.
+Yang dihitung: barang di rak dan paket yang belum di-scan. Paket yang sudah di-scan tidak dihitung walau belum diambil kurir. Selama menghitung sampai hasilnya disimpan, tahan dulu scan, approval, dan retur.
+Hanya Leader yang menyetujui selisih (hitungan Leader langsung berlaku). Yang diterapkan ke stok POS adalah **selisihnya**, bukan angka hitungannya, jadi pesanan yang masuk sesudahnya tidak tertimpa. Hanya boleh ada satu opname PENDING. Hadiah yang dihubungkan ke produk dihitung jadi satu dengan produknya dan selisihnya masuk ke produk.
+
+**History Stock** (Excel, menu ⋮ Produk/Hadiah): `inventory_adjustments` + stok keluar karena pesanan (dibaca dari item pesanan, karena POS memotong stok saat pesanan dibuat tanpa mencatatnya). Perubahan langsung di menu Stok POS tidak punya riwayat.
 
 **Hadiah** (menu Inventory → Hadiah): stok hadiah POS (`gifts` + `warehouse_gift_stock`) memakai alur yang sama —
 Inbound/Outbound Request, Inbound RTS, History Stock — dengan `itemType = gift` (kode dokumen `…HDH<id>-NN`).
+Hadiah yang dihubungkan ke Produk Utama di POS (`gifts.product_id`) tidak bisa di-inbound, sama seperti di POS: stoknya ditambah lewat Alokasi Hadiah di POS.
 Perubahan stok tercatat di `inventory_adjustments` dengan `item_type = 'gift'`. Master hadiah (nama/SKU/status) tetap dikelola di POS.
 Di pesanan, item `is_gift = 1` dibaca sebagai hadiah: CRM menyimpan `gifts.id` di `product_id`, CSO menyimpan `product_id` NULL
 sehingga dicocokkan lewat nama hadiah. Hadiah tampil berlabel HADIAH dan dihitung terpisah di Rekap Harian (tidak masuk kolom produk).
 **Bundle** tidak punya stok sendiri: POS sudah memecahnya menjadi item produk saat pesanan dibuat.
 
 **Order & resi**:
-1. Generate Order (otomatis + tombol + notifikasi POS) menarik pesanan POS `processing` dan `ready_to_ship` di gudang ini (sumber orders / orders_cso / orders_crm) ke Data Rekap. Kunci unik = sumber + ID pesanan, jadi generate ulang tidak menduplikasi.
-2. Operator Resi upload PDF resi **J&T** atau **Ninja** (boleh banyak label). Kunci = **nomor resi di bawah barcode**, dicocokkan persis dengan resi yang tercatat di POS (semua gudang; milik pesanan lain/dobel → ditolak). Resi belum ada di POS → cadangan Order ID dari **Notes** (J&T) / **Keterangan** (Ninja), hanya untuk pesanan yang belum punya resi di POS. Resi di POS tidak pernah ditimpa.
+1. Generate Order (otomatis + tombol + notifikasi POS) menarik pesanan POS `processing` dan `ready_to_ship` (sumber orders / orders_cso / orders_crm) ke Data Rekap. Kunci unik = sumber + ID pesanan, jadi generate ulang tidak menduplikasi.
+   Tombol Generate Order menarik gudang yang **dicentang** di halaman itu (daftar dari tabel `warehouses` POS, pilihan disimpan per user di browser). Generate otomatis & notifikasi POS hanya menarik pesanan baru dari `POS_WAREHOUSE_ID`.
+   Halaman Generate Order punya dua jenis pesanan yang terpisah: **Soscom** (tiga sumber di atas) dan **Marketplace** (filter `jenis`). Masing-masing punya Belum / Sudah diproses, Upload Resi, dan PDF Gabungan sendiri; Label Generator hanya di Soscom.
+   **Marketplace** (`source = MP`): pesanan Shopee / TikTok / Lazada dari `marketplace_orders` POS. Semua akses tabelnya di `src/lib/pos.ts` karena susunannya berbeda (kurir & resi di tabel pesanan, tanpa hadiah, jam UTC). Resi dicocokkan lewat Order ID / nomor resi yang tercetak di halaman, dan nomor resi yang tercatat di POS wajib ada di halaman itu, jadi tidak tergantung format tiap ekspedisi. WMS hanya mengubah status POS (processing → ready_to_ship, shipped → rts), tidak pernah nomor resinya. Pesanan dikenali dari Order ID: dihapus lalu di-import ulang di POS tetap pesanan yang sama; yang dihapus dan tidak di-import lagi menjadi cancelled di WMS. Tanda **stok belum dipotong** = di-upload ke POS sebagai data saja.
+   Stok, request, dan RTS tetap hanya untuk `POS_WAREHOUSE_ID`; RTS dengan resi milik pesanan gudang lain ditolak.
+   Halaman Generate Order dibagi dua: **Belum diproses** dan **Sudah diproses** (resinya matched **atau** label internalnya sudah dibuat; filter `proses` di `src/lib/staged.ts`). **PDF Gabungan** ada di Sudah diproses dan memberi pilihan "yang belum dicetak saja" kalau ada resi yang sudah tercatat dicetak. Yang tercatat hanya Print Resi, bukan PDF yang diunduh lalu dicetak sendiri.
+2. Operator Resi upload PDF resi **J&T**, **Ninja**, **ID Express**, atau **JNE** (boleh beberapa file sekaligus, boleh banyak label per file). Begitu matched, resi langsung dibuatkan **satu PDF label A6** berisi resi + daftar produk & jumlah + pita peringatan, urut nomor resi (`src/lib/label.ts`, menggantikan Resi Matcher A6 di `ff-backend-main`). Dipakai juga oleh Print Resi. File resi asli tetap disimpan apa adanya; download PDF tidak mengubah status cetak. Kunci = **nomor resi di bawah barcode**, dicocokkan persis dengan resi yang tercatat di POS (semua gudang; milik pesanan lain/dobel → ditolak). Resi belum ada di POS → cadangan Order ID dari **Notes** (J&T) / **Keterangan** (Ninja), hanya untuk pesanan yang belum punya resi di POS. Resi di POS tidak pernah ditimpa.
    Status: Matched / Unmatched (ID tidak ada, ambigu, kosong, resi duplikat, beda ekspedisi) / Upload Failed (tak terbaca). Pesanan: Waiting AWB / Matched / Skipped.
+   **Label Generator** (tombol di halaman Generate Order, menggantikan Label Generator di `ff-backend-main`): label internal 105 × 148 mm untuk pesanan **Ready To Ship yang nomor resinya di POS diisi Order ID** (tanda tidak punya PDF resi) di gudang yang dicentang (`src/lib/labelGenerator.ts`, `/api/label`). Beda huruf besar/kecil dan spasi diabaikan (`jenisResiPos` di `src/lib/types.ts`). Resi yang kosong, atau yang bentuknya Order ID tapi bukan milik pesanan itu, hanya tampil sebagai peringatan dan tidak bisa dibuatkan label. Resi kurir diproses lewat Upload Resi. Setelah dikirim, Admin mengganti Order ID dengan resi asli di POS dan statusnya jadi Shipped, jadi label harus dibuat sebelum itu. Di Import Status POS, resi tanpa status otomatis menjadi Shipped. Daftarnya dipisah Belum berlabel / Sudah berlabel; pesanan dipilih lewat centang lalu jadi satu PDF. Status, resi, alamat, ongkir, catatan, dan barang dibaca langsung dari POS; alamat kosong tidak bisa dibuatkan label. Barcode & QR hanya berisi Order ID, jadi label bertuliskan "LABEL INTERNAL - BUKAN RESI KURIR". Status POS, status cetak, dan Rekap Harian tidak berubah; yang dicatat hanya batch `L…` dan `labelCount`, `labelLastAt`, `labelLastBy` di `StagedOrder`. Membuat label lagi untuk pesanan yang sama perlu konfirmasi. PDF tiap batch disimpan di `storage/label/` dan bisa diunduh ulang atau langsung dicetak dari Batch History tanpa membuat batch baru (tidak dihitung sebagai cetak resi).
 3. Resi matched → file per halaman disimpan, ditautkan, lalu disinkron ke POS (`shipments*.tracking_number`, `wms_awb_file_id`). Gagal sinkron → status "gagal sinkron" + Retry.
    Resi matched + tersinkron → status pesanan POS **processing → ready_to_ship** (dan status WMS ikut).
    Status WMS selalu mengikuti POS: POS memberi tahu WMS tiap status berubah (`/api/integration/pos-status`, kunci `WMS_SYNC_KEY`; di POS `src/lib/wmsNotify.ts`), plus sinkron otomatis sebagai cadangan. Kalau di POS dikembalikan ke **processing**, resi dilepas (WMS kembali Waiting AWB, resi di POS dikosongkan, file lama tetap di histori).
-4. Leader: **Batch History** & **Data All** (data sumber sama) → Export Excel, Download Resi (ZIP: hanya resi valid + RINGKASAN.txt), Print Resi, Cetak Rekap Data.
+4. Leader: **Batch History** & **Data All** (data sumber sama) → Export Excel, Download Resi (ZIP: hanya resi valid + RINGKASAN.txt), Print Resi, Cetak Rekap Data. Batch History punya centang gudang (disimpan per user): jumlah, Export, Download PDF Gabungan (resi + SKU & qty), ZIP, dan Print hanya untuk gudang yang dicentang, dipakai untuk menyerahkan resi ke tim gudang lain.
+   **Batch** = satu klik Upload Resi (kode `R…`, semua file dalam satu klik) atau satu klik Generate Label (kode `L…`), berisi pesanan yang berhasil diproses (`src/lib/batch.ts`, tabel `BatchOrder`). Nomor urutnya satu deret per hari untuk kedua jenis (`R261215-001`, `L261215-002`, `R261215-003`). Upload tanpa resi matched tidak membuat batch. Generate Order tidak membuat batch; batch lamanya (`B…`) tetap di database tapi tidak ditampilkan. Batch History bisa disaring per tanggal batch (WIB).
+   Pesanan yang sudah punya resi ditolak di Upload Resi; koreksi lewat **Upload Ulang Resi** di menu pesanan (jadi batch baru). Pesanan berlabel internal tetap boleh menerima resi asli.
 5. Cetak: Not Printed → Printed (First Print) → Reprinted (konfirmasi + username/waktu cetak sebelumnya). Histori tidak ditimpa; klik ganda tidak mencatat dua kali.
    Download/Export tidak mengubah status cetak.
+6. **Scan Packing** (`/scanpacking`, peran Packer & Leader; `src/lib/scan.ts`, `/api/scan`): daftar paket dari batch (`R…` dan `L…`) pada tanggal terpilih, dibagi Belum scan / Sudah scan. Alat scan USB/Bluetooth dipakai sebagai keyboard (kode + Enter). Barcode dicocokkan dengan nomor resi, lalu Order ID. Hanya untuk paket yang dikemas di sini (`gudangDiSini`: `POS_WAREHOUSE_ID` dan sub-gudang yang namanya diawali nama gudang itu + " - ", mis. HERBIYON MADIUN - ENDORSE); gudang lain berhenti di Batch History. Paket yang di-scan lagi tidak dihitung dua kali; tombol **Perbarui** mengganti waktu scan dan nama packer-nya (bukan untuk paket yang sudah diambil kurir), data sebelumnya tetap di `ScanEvent` (`PERBARUI`). Pesanan yang sudah batal / retur di marketplace juga ditolak walaupun status POS-nya belum diubah.
+   Dicatat per pesanan (`StagedOrder.scannedAt`, `scannedBy`), jadi pesanan di beberapa batch cukup di-scan sekali. Scan kedua hanya memberi peringatan. Pesanan cancelled / RTS (dicek langsung ke POS) dan resi yang sudah diganti ditolak. Status POS tidak berubah.
+   Scan kembali ke Belum scan kalau dibatalkan Leader, nomor resinya diganti lewat Upload Ulang, atau resinya dilepas karena pesanan kembali ke processing. Riwayatnya di tabel `ScanEvent` (terlihat di Detail pesanan).
+7. **Serah Terima Kurir** (`/serahterima`, peran Packer & Leader; `src/lib/serahTerima.ts`, `/api/serahterima`): paket yang sudah di-scan dan menunggu kurir, dikelompokkan per ekspedisi. Paket dicentang lalu **Tandai Diambil Kurir** (`StagedOrder.diambilAt`, `diambilBy`). Hanya dicatat di WMS; status POS tidak berubah. Gudangnya sama dengan Scan Packing.
+   Pesanan yang dibatalkan setelah di-scan tampil merah dan tidak bisa ditandai. Hanya Leader yang bisa membatalkan tanda. Paket yang sudah diambil hilang dari Sudah diproses di Generate Order (tetap ketemu lewat pencarian) dan resinya tidak bisa diganti.
 
 ## Sisi POS (branch git `wms-integration` di `D:\Coding\Oktober\pos`)
 

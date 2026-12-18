@@ -16,7 +16,11 @@ import {
   ShoppingCart,
   ListChecks,
   Layers,
+  PackageX,
+  ClipboardCheck,
+  Truck,
   Database,
+  ScanLine,
   Users,
   ChevronDown,
   ChevronRight,
@@ -26,7 +30,7 @@ import {
 import { useUser } from './UserContext';
 import { canAccess, ROLE_LABEL } from '@/lib/access';
 
-type Counts = { pendingInbound: number; pendingOutbound: number; pendingRts: number; matchedUnprinted: number; syncFailed: number };
+type Counts = { pendingInbound: number; pendingOutbound: number; pendingRts: number; pesananBatal: number; pendingOpname: number; matchedUnprinted: number; syncFailed: number };
 type Child = { href: string; label: string; icon: LucideIcon; countKey?: keyof Counts; roles?: string[] };
 type Group = { key: string; label: string; icon: LucideIcon; href?: string; children: Child[] };
 
@@ -38,6 +42,7 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
 
   useEffect(() => {
     onClose();
+    if (user.role === 'PACKER') return; // tidak punya menu yang memakai angka ini
     let alive = true;
     fetch('/api/dashboard', { cache: 'no-store' })
       .then((r) => r.json())
@@ -59,6 +64,8 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
         { href: '/inboundproduct', label: 'Inbound Req', icon: ArrowDownToLine, countKey: 'pendingInbound', roles: ['ADMIN_WH'] },
         { href: '/outboundproduct', label: 'Outbound Req', icon: ArrowUpFromLine, countKey: 'pendingOutbound', roles: ['ADMIN_WH'] },
         { href: '/inboundrts', label: 'Inbound RTS', icon: LogIn, countKey: 'pendingRts', roles: ['ADMIN_WH'] },
+        { href: '/pesananbatal', label: 'Pesanan Batal', icon: PackageX, countKey: 'pesananBatal', roles: ['ADMIN_WH'] },
+        { href: '/stockopname', label: 'Stock Opname', icon: ClipboardCheck, countKey: 'pendingOpname', roles: ['ADMIN_WH'] },
       ],
     },
     {
@@ -67,6 +74,8 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
         { href: '/generateorder', label: 'Generate Order', icon: ListChecks },
         { href: '/batchhistory', label: 'Batch History', icon: Layers },
         { href: '/dataall', label: 'Data All', icon: Database, countKey: 'matchedUnprinted', roles: ['ADMIN_WH'] },
+        { href: '/scanpacking', label: 'Scan Packing', icon: ScanLine },
+        { href: '/serahterima', label: 'Serah Terima Kurir', icon: Truck },
       ],
     },
     { key: 'user', label: 'Management User', icon: Users, href: '/managementuser', children: [] },

@@ -7,7 +7,7 @@ import { useUser } from '../UserContext';
 import { api, alertErr, toastOk, downloadFile } from '@/lib/client';
 import { CAN } from '@/lib/access';
 import { tglJam } from '@/lib/format';
-import { SOURCE_LABEL, itemRingkas, type StagedOrder } from '@/lib/types';
+import { MARKETPLACE, batalDiMarketplace, itemRingkas, jenisResiPos, labelSumber, type StagedOrder } from '@/lib/types';
 import { printResi } from './printFlow';
 
 export default function OrderTable({
@@ -31,7 +31,7 @@ export default function OrderTable({
     if (action === 'skip') {
       const r = await Swal.fire({
         title: `Lewati ${o.orderCode}?`,
-        text: 'Pesanan dilewati dari proses resi batch ini saja — TIDAK membatalkan pesanan di POS dan bisa diproses lagi.',
+        text: 'Pesanan dilewati dari proses resi saja — TIDAK membatalkan pesanan di POS dan bisa diproses lagi.',
         input: 'text', inputPlaceholder: 'Alasan (opsional)', showCancelButton: true,
         confirmButtonText: 'Lewati', cancelButtonText: 'Batal', confirmButtonColor: '#4c1d95', reverseButtons: true,
       });
@@ -55,7 +55,7 @@ export default function OrderTable({
     if (canMatch) {
       if (o.matchStatus !== 'SKIPPED' && onReupload) items.push({ label: o.matchStatus === 'MATCHED' ? 'Upload Ulang Resi' : 'Upload Resi', icon: <Upload size={15} />, onClick: () => onReupload(o) });
       if (o.matchStatus === 'WAITING_AWB') {
-        items.push({ label: 'Buat Resi (Ninja API)', icon: <FilePlus2 size={15} />, onClick: () => act(o, 'create_awb') });
+        if (o.source !== MARKETPLACE) items.push({ label: 'Buat Resi (Ninja API)', icon: <FilePlus2 size={15} />, onClick: () => act(o, 'create_awb') });
         items.push({ label: 'Lewati', icon: <SkipForward size={15} />, onClick: () => act(o, 'skip') });
       }
       if (o.matchStatus === 'SKIPPED') items.push({ label: 'Proses Lagi', icon: <Undo2 size={15} />, onClick: () => act(o, 'unskip') });
@@ -75,6 +75,7 @@ export default function OrderTable({
               </th>
             )}
             <th>Order ID</th>
+            <th>Gudang</th>
             <th>Tanggal</th>
             <th>Pelanggan</th>
             <th>Produk</th>
@@ -97,8 +98,9 @@ export default function OrderTable({
               )}
               <td>
                 <button className="font-mono font-bold underline decoration-dotted cursor-pointer" onClick={() => onDetail(o.id)}>{o.orderCode}</button>
-                <span className="block text-[10px] text-[var(--text-muted)]">{SOURCE_LABEL[o.source] ?? o.source}</span>
+                <span className="block text-[10px] text-[var(--text-muted)]">{labelSumber(o)}</span>
               </td>
+              <td className="text-xs">{o.warehouseName ?? '-'}</td>
               <td className="text-xs">{tglJam(o.tanggal)}</td>
               <td className="wrap">{o.customerName}</td>
               <td className="wrap text-xs">{o.items.map(itemRingkas).join(', ')}</td>
@@ -106,22 +108,25 @@ export default function OrderTable({
               <td className="font-mono text-xs">
                 {o.awbNumber ? (
                   o.awbNumber
-                ) : o.posTracking ? (
+                ) : o.posTracking?.trim() ? (
                   <>
                     {o.posTracking}
-                    <span className="block text-[10px] font-sans text-amber-600">dari POS · file resi belum di-upload</span>
+                    <KetResi o={o} />
                   </>
                 ) : (
-                  <span className="text-amber-600 font-sans">Resi belum tersedia</span>
+                  <span className="text-amber-600 font-sans">{o.posStatus === 'ready_to_ship' ? 'Resi kosong, isi dulu di POS' : 'Resi belum tersedia'}</span>
                 )}
                 {o.syncStatus === 'FAILED' && <span className="block"><Chip status="SYNC_FAILED" /></span>}
               </td>
-              <td><PosStatusBadge status={o.posStatus} /></td>
+              <td>
+                <PosStatusBadge status={o.posStatus} />
+                <KetMarketplace o={o} />
+              </td>
               <td><Chip status={o.matchStatus} /></td>
               <td><Chip status={o.printStatus} /></td>
               <td className="text-xs">{o.firstPrintedBy ? <>{o.firstPrintedBy}<span className="block text-[var(--text-muted)]">{tglJam(o.firstPrintedAt)}</span></> : '-'}</td>
               <td className="num font-bold">{o.printCount}</td>
-              {showBatch && <td className="text-xs font-mono">{o.batch.kode}</td>}
+              {showBatch && <td className="text-xs font-mono">{o.batches.length ? o.batches.map(({ batch: b }) => <span key={b.id} className="block">{b.kode}</span>) : '-'}</td>}
               <td><Kebab items={menu(o)} /></td>
             </tr>
           ))}
@@ -129,4 +134,26 @@ export default function OrderTable({
       </table>
     </div>
   );
+}
+
+/** Status menurut marketplace-nya, dan tanda kalau stoknya tidak dipotong POS. Kosong untuk pesanan Soscom. */
+export function KetMarketplace({ o }: { o: Pick<StagedOrder, 'source' | 'marketplace' | 'mpStatus' | 'stokPos'> }) {
+  if (o.source !== MARKETPLACE) return null;
+  return (
+    <>
+      {o.mpStatus && <span className={`block text-[10px] ${batalDiMarketplace(o.mpStatus) ? 'font-bold text-red-600' : 'text-[var(--text-muted)]'}`}>{o.marketplace}: {o.mpStatus}</span>}
+      {o.stokPos === 'none' && <span className="block text-[10px] text-amber-600" title="Di-upload ke POS sebagai data saja">stok belum dipotong</span>}
+    </>
+  );
+}
+
+/** Keterangan di bawah nomor resi yang baru tercatat di POS (PDF-nya belum di-upload ke WMS). */
+export function KetResi({ o }: { o: Pick<StagedOrder, 'source' | 'posTracking' | 'orderCode' | 'labelCount'> }) {
+  const jenis = o.source === MARKETPLACE ? 'KURIR' : jenisResiPos(o.posTracking, o.orderCode);
+  const [warna, teks] =
+    jenis === 'ORDER_ID' ? ['text-violet-700', `Label internal · ${o.labelCount > 0 ? 'sudah dibuat' : 'belum dibuat'}`]
+    : jenis === 'KELIRU' ? ['text-red-600', 'mirip Order ID tapi bukan milik pesanan ini, betulkan di POS']
+    : o.labelCount > 0 ? ['text-[var(--text-muted)]', 'resi asli dari POS · paketnya memakai label internal']
+    : ['text-amber-600', 'dari POS · file resi belum di-upload'];
+  return <span className={`block font-sans text-[10px] ${warna}`}>{teks}</span>;
 }
