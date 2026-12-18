@@ -1,9 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { Modal, Chip, Loading, PosStatusBadge } from '../ui';
-import { api, alertErr, toastOk, downloadFile } from '@/lib/client';
+import { api, alertErr, downloadFile } from '@/lib/client';
 import { rupiah, tglJam } from '@/lib/format';
 import { labelSumber, type StagedDetail } from '@/lib/types';
 import { KetMarketplace, KetResi } from './OrderTable';
@@ -12,8 +12,8 @@ const AKSI_SCAN = {
   SCAN: ['SCAN', 'badge--approved'], PERBARUI: ['SCAN DIPERBARUI', 'badge--approved'], BATAL: ['SCAN DIBATALKAN', 'badge--cancel'], AMBIL: ['DIAMBIL KURIR', 'badge--delivered'], BTL_AMBIL: ['BATAL DIAMBIL', 'badge--cancel'],
 } as const;
 
-/** Detail pesanan: item, resi aktif & histori file, histori matching, histori cetak, histori scan packing, status sinkron POS. */
-export default function OrderDetailModal({ id, onClose, onChanged }: { id: number | null; onClose: () => void; onChanged?: () => void }) {
+/** Detail pesanan: item, resi aktif & histori file, histori matching, histori cetak, histori scan packing. */
+export default function OrderDetailModal({ id, onClose }: { id: number | null; onClose: () => void; onChanged?: () => void }) {
   const [d, setD] = useState<StagedDetail | null>(null);
 
   const load = useCallback(async () => {
@@ -30,16 +30,6 @@ export default function OrderDetailModal({ id, onClose, onChanged }: { id: numbe
     void load();
   }, [load]);
 
-  const retry = async () => {
-    try {
-      toastOk((await api(`/api/staged/${id}`, { method: 'POST', json: { action: 'sync' } })).message);
-    } catch (err) {
-      alertErr(err);
-    }
-    void load();
-    onChanged?.();
-  };
-
   return (
     <Modal open={!!id} title={d ? `Detail ${d.orderCode}` : 'Detail pesanan'} onClose={onClose} size="lg">
       {!d ? (
@@ -49,8 +39,6 @@ export default function OrderDetailModal({ id, onClose, onChanged }: { id: numbe
           <div className="flex flex-wrap gap-2">
             <Chip status={d.matchStatus} />
             <Chip status={d.printStatus} />
-            {d.syncStatus === 'SYNCED' && <Chip status="SYNCED" />}
-            {d.syncStatus === 'FAILED' && <Chip status="SYNC_FAILED" />}
             {d.batches.map(({ batch: b }) => <span key={b.id} className="badge badge--purple">Batch {b.kode}</span>)}
             <span className="badge badge--purple">{labelSumber(d)}</span>
             <PosStatusBadge status={d.posStatus} prefix="POS: " />
@@ -66,12 +54,6 @@ export default function OrderDetailModal({ id, onClose, onChanged }: { id: numbe
             {d.address && <div className="kv col-span-2"><dt>Alamat</dt><dd className="!font-normal">{d.address}</dd></div>}
           </div>
 
-          {d.syncStatus === 'FAILED' && (
-            <div className="rounded-2xl border border-red-200 bg-red-50 p-3 text-red-700 flex flex-wrap items-center justify-between gap-2">
-              <span>Gagal sinkron ke POS: {d.syncError}</span>
-              <button className="btn btn--danger btn--sm" onClick={retry}><RefreshCw size={13} /> Retry Sinkron</button>
-            </div>
-          )}
           {d.matchNote && <p className="m-0 text-xs text-[var(--text-soft)]">{d.matchNote}</p>}
 
           <table className="data-table border border-[var(--border)]">

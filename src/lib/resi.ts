@@ -3,19 +3,18 @@
 //
 // Aturan (sesuai spesifikasi):
 //  - Tiap halaman PDF = satu label resi, diproses independen.
-//  - KUNCI UTAMA = nomor resi di bawah barcode, dicocokkan PERSIS dengan resi yang tercatat di POS (semua gudang).
-//    Resi milik pesanan di luar Data Rekap / dobel di POS -> tidak ditautkan.
-//  - Resi belum tercatat di POS -> cadangan: Order ID dari "Notes :" (J&T) / "Keterangan" (Ninja), dan hanya kalau
-//    pesanan itu belum punya resi di POS. Resi yang sudah ada di POS tidak pernah ditimpa.
+//  - KUNCI = nomor resi di bawah barcode, dicocokkan PERSIS dengan resi yang diisi Admin di POS (semua gudang).
+//    Resi belum tercatat di POS, milik pesanan di luar Data Rekap, dobel di POS, atau pesanannya belum Ready To Ship
+//    -> tidak ditautkan. Tidak ada cadangan lewat Order ID; Order ID di Notes/Keterangan hanya dicatat sebagai info.
 //  - Label marketplace: Order ID / nomor resi di halaman dicari di Data Marketplace POS, lalu nomor resinya dibaca dari POS dan
 //    WAJIB tercetak juga di halaman itu. Jadi tidak tergantung format nomor resi tiap ekspedisi.
 //  - Tidak pernah mencocokkan berdasarkan nama pelanggan, urutan file, atau tebakan.
 //  - Ambigu (cocok >1 pesanan), tidak ditemukan, resi sudah terhubung ke pesanan lain, atau halaman tak terbaca
 //    -> TIDAK ditautkan, dicatat dengan alasan.
 //  - Pesanan yang sudah punya resi TIDAK diproses ulang (ditolak, menyebut batch-nya). Koreksi hanya lewat Upload Ulang Resi
-//    (targetOrderId). Pesanan yang resinya dilepas karena kembali ke processing di POS boleh di-upload lagi.
+//    (targetOrderId). Pesanan yang resinya dilepas karena kembali ke processing di POS boleh di-upload lagi setelah Ready To Ship lagi.
 //  - Semua file dalam satu klik upload (batchKey sama) = satu batch di Batch History, hanya berisi pesanan yang matched.
-//  - Resi valid -> file per halaman disimpan, ditautkan ke pesanan (yang lama jadi histori), lalu disinkronkan ke POS.
+//  - Resi valid -> file per halaman disimpan dan ditautkan ke pesanan (yang lama jadi histori). Tidak ada yang ditulis ke POS.
 
 import { PDFDocument } from 'pdf-lib';
 import { extractText, getDocumentProxy } from 'unpdf';
@@ -23,7 +22,7 @@ import prisma from './db';
 import { bukaBatch, hapusBatchKosong } from './batch';
 import { resetScan } from './scan';
 import { saveFile } from './storage';
-import { syncAwbToPos, isSource, marketplaceByKode, posOrdersByAwb, posAwbOf } from './pos';
+import { marketplaceByKode, posOrdersByAwb, READY_STATUS } from './pos';
 import { batalDiMarketplace, MARKETPLACE } from './types';
 
 export const MAX_RESI_FILE = 20 * 1024 * 1024;
@@ -99,27 +98,8 @@ export function orderIdTokens(segment: string, awb: string | null): string[] {
   return [...new Set(tokens)];
 }
 
-export async function syncOrderToPos(orderId: number): Promise<{ ok: boolean; error?: string }> {
-  const o = await prisma.stagedOrder.findUnique({ where: { id: orderId } });
-  if (!o || o.matchStatus !== 'MATCHED' || !o.awbNumber || !o.activeResiId) return { ok: false, error: 'Pesanan belum punya resi valid.' };
-  if (!isSource(o.source)) return { ok: false, error: 'Sumber pesanan tidak dikenal.' };
-  try {
-    const r = await syncAwbToPos(o.source, o.posOrderId, o.awbNumber, o.activeResiId);
-    await prisma.stagedOrder.update({
-      where: { id: orderId },
-      data: {
-        syncStatus: 'SYNCED', syncError: null, syncedAt: new Date(),
-        // Ikuti status POS terbaru (processing -> ready_to_ship setelah resi terpasang)
-        ...(r.posStatus ? { posStatus: r.posStatus, lastRefreshAt: new Date() } : {}),
-      },
-    });
-    return { ok: true };
-  } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
-    await prisma.stagedOrder.update({ where: { id: orderId }, data: { syncStatus: 'FAILED', syncError: error } });
-    return { ok: false, error };
-  }
-}
+/** Status POS sebelum Ready To Ship: resinya belum boleh dipasang. Shipped / completed tetap boleh (upload ulang resi). */
+const belumRts = (status: string) => ![READY_STATUS, 'shipped', 'completed', 'cancelled', 'rts'].includes(status);
 
 export async function processResiUpload(file: File, user: { id: number; username: string }, targetOrderId?: number, batchKey: string | null = null) {
   const name = file.name || 'resi.pdf';
@@ -210,52 +190,26 @@ export async function processResiUpload(file: File, user: { id: number; username
 
     const select = { id: true, orderCode: true, source: true, posOrderId: true, matchStatus: true, awbNumber: true, activeResiId: true, courierName: true, posStatus: true, diambilAt: true } as const;
     type Cand = { id: number; orderCode: string; source: string; posOrderId: number; matchStatus: string; awbNumber: string | null; activeResiId: number | null; courierName: string | null; posStatus: string; diambilAt: Date | null };
-    let candidates: Cand[] = [];
-    let viaNotes = false;
 
-    // 1) Nomor resi (di bawah barcode) dicari di resi yang tercatat di POS -> pemilik resi menurut POS.
+    // Nomor resi (di bawah barcode) dicari di resi yang tercatat di POS -> pemilik resi menurut POS.
     const owners = await posOrdersByAwb(awb);
     if (owners.length > 1) {
       res.reason = `Resi ${awb} tercatat di POS untuk ${owners.length} pesanan (${owners.map((o) => o.order_code).join(', ')}). Perbaiki data resi di POS dulu.`;
       continue;
     }
-    if (owners.length === 1) {
-      const ow = owners[0];
-      candidates = await prisma.stagedOrder.findMany({ where: { source: ow.source, posOrderId: ow.id }, select });
-      if (!candidates.length) {
-        res.reason =
-          `Resi ${awb} di POS milik pesanan ${ow.order_code} (${ow.warehouse_name ?? `gudang #${ow.warehouse_id}`}, status ${ow.order_status}), ` +
-          `yang tidak ada di Data Rekap gudang ini.${ow.source === MARKETPLACE ? ' Centang gudangnya di tab Marketplace, klik Generate Order, lalu upload lagi.' : ''}`;
-        continue;
-      }
-    } else {
-      // 2) Resi belum tercatat di POS -> pakai Order ID di Notes/Keterangan, asalkan pesanan itu BELUM punya resi di POS.
-      if (!tokens.length) {
-        res.reason =
-          seg === null
-            ? `Resi ${awb} belum tercatat di POS dan label tidak memuat Order ID (Notes/Keterangan), jadi pesanannya tidak bisa dipastikan.`
-            : `Resi ${awb} belum tercatat di POS dan Notes/Keterangan kosong (tidak berisi Order ID).`;
-        res.reason += saranMp;
-        continue;
-      }
-      candidates = await prisma.stagedOrder.findMany({ where: { orderCode: { in: tokens } }, select });
-      viaNotes = true;
-      if (!candidates.length) {
-        res.reason = `Resi ${awb} belum tercatat di POS, dan Order ID "${tokens.slice(0, 3).join(', ')}" tidak ada di Data Rekap (belum ditarik, gudang lain, atau ID berbeda).${saranMp}`;
-        continue;
-      }
-      if (candidates.length > 1) {
-        res.reason = `Ambigu: Notes/Keterangan cocok dengan ${candidates.length} pesanan (${candidates.map((c) => `${c.orderCode}/${c.source}`).join(', ')}). Perlu ditinjau manual.`;
-        continue;
-      }
-      const c = candidates[0];
-      const posAwb = isSource(c.source) ? await posAwbOf(c.source, c.posOrderId) : null;
-      if (posAwb && posAwb !== awb) {
-        res.stagedOrderId = c.id;
-        res.orderCode = c.orderCode;
-        res.reason = `Notes menunjuk ${c.orderCode}, tapi di POS pesanan itu sudah punya resi ${posAwb} (bukan ${awb}). Resi di POS tidak ditimpa — cek label/data POS.`;
-        continue;
-      }
+    if (!owners.length) {
+      res.reason =
+        `Resi ${awb} belum tercatat di POS${tokens.length ? ` (Order ID di label: ${tokens.slice(0, 3).join(', ')})` : ''}. ` +
+        'Isi nomor resinya di pesanan POS dan ubah statusnya ke Ready To Ship, klik Generate Order, lalu upload lagi.' + saranMp;
+      continue;
+    }
+    const ow = owners[0];
+    const candidates: Cand[] = await prisma.stagedOrder.findMany({ where: { source: ow.source, posOrderId: ow.id }, select });
+    if (!candidates.length) {
+      res.reason =
+        `Resi ${awb} di POS milik pesanan ${ow.order_code} (${ow.warehouse_name ?? `gudang #${ow.warehouse_id}`}, status ${ow.order_status}), ` +
+        `yang tidak ada di Data Rekap gudang ini.${belumRts(ow.order_status) ? ' Ubah statusnya ke Ready To Ship di POS, klik Generate Order, lalu upload lagi.' : ow.source === MARKETPLACE ? ' Centang gudangnya di tab Marketplace, klik Generate Order, lalu upload lagi.' : ''}`;
+      continue;
     }
     const order = candidates[0];
     res.stagedOrderId = order.id;
@@ -269,9 +223,13 @@ export async function processResiUpload(file: File, user: { id: number; username
       res.reason = 'Pesanan sedang dilewati (Skipped). Klik "Proses Lagi" dulu kalau ingin memasang resi.';
       continue;
     }
-    const posStatus = mp?.order_status ?? order.posStatus; // status marketplace baru saja dibaca dari POS
+    const posStatus = mp?.order_status ?? ow.order_status; // status terbaru, baru saja dibaca dari POS
     if (['cancelled', 'rts'].includes(posStatus)) {
       res.reason = `Pesanan berstatus ${posStatus} di POS, resi tidak dipasang.`;
+      continue;
+    }
+    if (belumRts(posStatus)) {
+      res.reason = `Pesanan ${order.orderCode} di POS masih berstatus ${posStatus}. Ubah ke Ready To Ship di POS dulu, lalu upload lagi.`;
       continue;
     }
     if (batalDiMarketplace(mp?.mp?.status)) {
@@ -322,7 +280,7 @@ export async function processResiUpload(file: File, user: { id: number; username
           where: { id: order.id, awbNumber: order.awbNumber }, // ditolak kalau baru saja diproses pengguna lain
           data: {
             awbNumber: awb, activeResiId: rf.id, matchStatus: 'MATCHED', syncStatus: 'NONE', syncError: null,
-            matchNote: `Matched (${mp?.mp ? mp.mp.marketplace : COURIER_LABEL[courier]}, ${viaNotes ? 'lewat Order ID di Notes (resi belum ada di POS)' : 'resi cocok dengan POS'}) dari ${name} hal. ${pageNo} oleh ${user.username}${order.awbNumber ? ` (mengganti resi ${order.awbNumber})` : ''}`,
+            matchNote: `Matched (${mp?.mp ? mp.mp.marketplace : COURIER_LABEL[courier]}, resi cocok dengan POS) dari ${name} hal. ${pageNo} oleh ${user.username}${order.awbNumber ? ` (mengganti resi ${order.awbNumber})` : ''}`,
           },
         });
         if (!count) throw new BaruDiproses();
@@ -352,10 +310,5 @@ export async function processResiUpload(file: File, user: { id: number; username
   const unmatched = items.length - matched - failed;
   await prisma.resiUpload.update({ where: { id: upload.id }, data: { totalPages: items.length, matched, unmatched, failed } });
 
-  // Sinkron ke POS untuk resi yang baru matched
-  const newly = items.filter((r) => (r as ItemResult & { resiFileId?: number }).resiFileId && r.stagedOrderId);
-  const sync: { orderCode?: string; ok: boolean; error?: string }[] = [];
-  for (const r of newly) sync.push({ orderCode: r.orderCode, ...(await syncOrderToPos(r.stagedOrderId!)) });
-
-  return { uploadId: upload.id, status: 'OK' as const, items, matched, unmatched, failed, sync, batch: matched ? batch : null };
+  return { uploadId: upload.id, status: 'OK' as const, items, matched, unmatched, failed, batch: matched ? batch : null };
 }

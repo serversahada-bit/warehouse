@@ -1,4 +1,4 @@
-// Generate Order otomatis: tarik pesanan POS "processing" ke Data Rekap tiap AUTO_GENERATE_MINUTES menit.
+// Generate Order otomatis: tarik pesanan POS "ready_to_ship" ke Data Rekap tiap AUTO_GENERATE_MINUTES menit.
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
   if (process.env.NEXT_PHASE === 'phase-production-build') return;

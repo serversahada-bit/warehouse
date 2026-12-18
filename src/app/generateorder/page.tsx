@@ -16,15 +16,13 @@ import { useUser } from '@/components/UserContext';
 import { isJenis, MARKETPLACE, type Jenis, type LabelOrder, type ResiUploadRow, type StagedOrder, type StagedSummary, type Warehouse } from '@/lib/types';
 
 type ListData = { rows: StagedOrder[]; total: number; page: number; size: number; summary: StagedSummary };
-// Status POS yang tampil dari awal. Soscom: hanya Ready To Ship (resi terpasang, siap diproses gudang). Marketplace: masuk POS sebagai
-// Processing dan baru Ready To Ship setelah resinya matched di sini, jadi keduanya ('aktif').
-const STATUS_AWAL: Record<Jenis, string> = { SOSCOM: 'ready_to_ship', MARKETPLACE: 'aktif' };
-const LABEL_AKTIF = 'Processing & Ready To Ship';
-const filterAwal = (jenis: Jenis) => ({ q: '', posStatus: STATUS_AWAL[jenis], matchStatus: '', syncStatus: '', printStatus: '' });
+// Status POS yang tampil dari awal: Ready To Ship (Admin sudah mengisi resi dan mengubah statusnya di POS). Hanya status ini yang ditarik.
+const STATUS_AWAL = 'ready_to_ship';
+const filterAwal = () => ({ q: '', posStatus: STATUS_AWAL, matchStatus: '', printStatus: '' });
 type Filter = ReturnType<typeof filterAwal>;
 type Proses = 'BELUM' | 'SUDAH'; // SUDAH = resinya matched atau label internalnya sudah dibuat
-const namaStatus = (s: string) => (s === 'aktif' ? LABEL_AKTIF : POS_STATUS_BADGE[s]?.label ?? s);
-const POS_STATUS_OPTIONS = ['aktif', 'ready_to_ship', 'processing', 'pending', 'shipped', 'completed', 'cancelled', 'rts', 'problem'];
+const namaStatus = (s: string) => POS_STATUS_BADGE[s]?.label ?? s;
+const POS_STATUS_OPTIONS = ['ready_to_ship', 'processing', 'shipped', 'completed', 'cancelled', 'rts', 'problem'];
 
 export default function GenerateOrderWrapper() {
   return (
@@ -39,9 +37,9 @@ function GenerateOrderPage() {
   const storageKey = `gw_generate_gudang_${useUser().id}`;
   const [jenis, setJenis] = useState<Jenis>(() => { const j = sp.get('jenis'); return isJenis(j) ? j : 'SOSCOM'; });
   const mp = jenis === 'MARKETPLACE';
-  const [filter, setFilter] = useState<Filter>({ ...filterAwal(jenis), ...(sp.get('posStatus') !== null ? { posStatus: sp.get('posStatus')! } : {}), matchStatus: sp.get('matchStatus') ?? '', syncStatus: sp.get('syncStatus') ?? '' });
-  // Tautan dari dashboard ke pesanan matched / gagal sinkron langsung membuka tab Sudah diproses
-  const [proses, setProses] = useState<Proses>(sp.get('matchStatus') === 'MATCHED' || sp.get('syncStatus') === 'FAILED' || sp.get('printStatus') ? 'SUDAH' : 'BELUM');
+  const [filter, setFilter] = useState<Filter>({ ...filterAwal(), ...(sp.get('posStatus') !== null ? { posStatus: sp.get('posStatus')! } : {}), matchStatus: sp.get('matchStatus') ?? '' });
+  // Tautan dari dashboard ke pesanan matched langsung membuka tab Sudah diproses
+  const [proses, setProses] = useState<Proses>(sp.get('matchStatus') === 'MATCHED' || sp.get('printStatus') ? 'SUDAH' : 'BELUM');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<(ListData & { proses: Proses; jenis: Jenis }) | null>(null);
   const muatKe = useRef(0);
@@ -153,14 +151,14 @@ function GenerateOrderPage() {
     if (p === proses) return;
     setProses(p);
     setPage(1);
-    setFilter((f) => ({ ...f, matchStatus: '', syncStatus: '' })); // pilihannya berbeda di tiap tab
+    setFilter((f) => ({ ...f, matchStatus: '' })); // pilihannya berbeda di tiap tab
   };
   const pindahJenis = (j: Jenis) => {
     if (j === jenis) return;
     setJenis(j);
     setProses('BELUM');
     setPage(1);
-    setFilter(filterAwal(j));
+    setFilter(filterAwal());
   };
   const refreshAll = () => {
     void load();
@@ -202,8 +200,8 @@ function GenerateOrderPage() {
         }
         right={
           <FilterButton
-            active={Object.entries(filter).filter(([k, v]) => v && !(k === 'posStatus' && v === STATUS_AWAL[jenis])).length}
-            onReset={() => { setFilter(filterAwal(jenis)); setPage(1); }}
+            active={Object.entries(filter).filter(([k, v]) => v && !(k === 'posStatus' && v === STATUS_AWAL)).length}
+            onReset={() => { setFilter(filterAwal()); setPage(1); }}
           >
             <Field label="Cari Order ID / resi / pelanggan"><input className="form-input" value={filter.q} onChange={setF('q')} /></Field>
             <Field label="Status pesanan (POS)">
@@ -220,13 +218,6 @@ function GenerateOrderPage() {
                 <option value="SKIPPED">Skipped</option>
               </select>
             </Field>
-            <Field label="Sinkron POS">
-              <select className="form-input" value={filter.syncStatus} onChange={setF('syncStatus')}>
-                <option value="">Semua</option>
-                <option value="FAILED">Gagal sinkron</option>
-                <option value="SYNCED">Sudah sinkron</option>
-              </select>
-            </Field>
           </FilterButton>
         }
       />
@@ -237,9 +228,9 @@ function GenerateOrderPage() {
           Menampilkan pesanan gudang {namaDipilih || '…'} dengan status POS{' '}
           <b>{filter.posStatus ? namaStatus(filter.posStatus) : 'semua status'}</b>.{' '}
           {mp
-            ? 'Pesanannya dari menu Marketplace di POS (Shopee, TikTok, Lazada), ditarik lewat Generate Order Marketplace; setelah resinya matched, status di POS jadi Ready To Ship.'
-            : 'Pesanan Processing & Ready To Ship ditarik otomatis (langsung saat status di POS berubah) & lewat Generate Order; setelah resinya matched, status di POS jadi Ready To Ship.'}
-          {!mp && filter.posStatus === STATUS_AWAL.SOSCOM && ' Pesanan yang masih menunggu resi ada di filter Status POS: Processing.'}
+            ? 'Pesanannya dari menu Marketplace di POS (Shopee, TikTok, Lazada), ditarik lewat Generate Order Marketplace setelah Admin mengubah statusnya ke Ready To Ship di POS.'
+            : 'Pesanan ditarik setelah Admin mengisi resi dan mengubah statusnya ke Ready To Ship di POS, otomatis & lewat Generate Order.'}
+          {' '}WMS tidak mengubah resi maupun status di POS.
         </p>
       </div>
 
@@ -293,7 +284,6 @@ function GenerateOrderPage() {
           <div className="stat"><b className="!text-amber-600">{s.waiting}</b><span>Waiting AWB</span></div>
           <div className="stat"><b className="!text-emerald-700">{s.matched}</b><span>Matched</span></div>
           <div className="stat"><b className="!text-slate-500">{s.skipped}</b><span>Skipped</span></div>
-          <div className="stat"><b className="!text-red-600">{s.syncFailed}</b><span>Gagal sinkron POS</span></div>
         </div>
       )}
 
@@ -310,9 +300,9 @@ function GenerateOrderPage() {
               ? `Belum ada pesanan yang diproses untuk filter ini. Lihat di Belum diproses (${s.belum}).`
               : mp
               ? 'Tidak ada pesanan marketplace untuk filter ini. Klik Generate Order Marketplace setelah datanya di-upload di POS, dan pastikan gudangnya dicentang.'
-              : filter.posStatus === STATUS_AWAL.SOSCOM
-              ? 'Belum ada pesanan Ready To Ship. Pesanan Processing yang menunggu resi bisa dilihat lewat filter Status POS: Processing.'
-              : 'Tidak ada pesanan untuk filter ini. Klik Generate Order untuk menarik pesanan Processing / Ready To Ship dari POS.'
+              : filter.posStatus === STATUS_AWAL
+              ? 'Belum ada pesanan Ready To Ship. Klik Generate Order setelah Admin mengubah statusnya ke Ready To Ship di POS.'
+              : 'Tidak ada pesanan untuk filter ini. Klik Generate Order untuk menarik pesanan Ready To Ship dari POS.'
           }
         />
       ) : (

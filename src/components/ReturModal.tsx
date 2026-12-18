@@ -91,8 +91,8 @@ export function ReturModal({ order, retur, onClose, onDone }: { order?: PesananR
       </Field>
       <p className="m-0 text-xs text-[var(--text-muted)]">
         {!langsung
-          ? 'Tersimpan sebagai PENDING. Stok dan status pesanan berubah setelah Leader approve.'
-          : `Stok langsung bertambah${(order ?? retur)?.orderCode && order?.posStatus !== 'rts' ? ' dan status pesanan di POS menjadi RTS' : ''}. Tidak bisa dibatalkan dari sini.`}
+          ? 'Tersimpan sebagai PENDING. Stok baru bertambah setelah Leader approve.'
+          : 'Stok langsung bertambah. Status pesanan di POS tidak diubah, ubah ke RTS di POS. Tidak bisa dibatalkan dari sini.'}
       </p>
     </Modal>
   );

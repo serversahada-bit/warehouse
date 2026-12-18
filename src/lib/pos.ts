@@ -4,10 +4,9 @@
 // (`posdb`.`tabel`) lewat koneksi Prisma WMS. Hasilnya: perubahan stok POS + catatan WMS
 // bisa berjalan dalam SATU transaksi yang atomik (semua tabel InnoDB).
 //
-// Prinsip aman: WMS hanya MENGUBAH warehouse_stock / warehouse_gift_stock (stock/bad_stock), menambah
-// baris inventory_adjustments, mengisi tracking_number + kolom wms_awb_* di shipments, dan mengubah status
-// pesanan pada dua titik: processing -> ready_to_ship (resi matched) dan shipped -> rts (retur, lihat retur.ts).
-// Pesanan marketplace (source MP) hanya diubah statusnya: nomor resinya selalu berasal dari marketplace.
+// Prinsip aman: WMS hanya MENGUBAH stok (warehouse_stock / warehouse_gift_stock: stock & bad_stock) dan menambah
+// baris inventory_adjustments. Resi dan status pesanan tidak pernah ditulis WMS: Admin mengisi resi dan mengubah
+// status (Ready To Ship, Shipped, RTS) di POS; WMS hanya menarik pesanan yang sudah Ready To Ship.
 // Tidak ada kolom/data lama POS yang dihapus.
 //
 // Barang stok ada dua jenis (sama seperti POS): produk (products + warehouse_stock) dan
@@ -598,7 +597,7 @@ export async function lupaScanMarketplace(hari: number): Promise<{ order_code: s
   );
 }
 
-// ---------------------------------------------------------------- Sinkron resi
+// ---------------------------------------------------------------- Resi & status (WMS hanya membaca, tidak menulis ke POS)
 
 const columnCache = new Map<string, boolean>();
 
@@ -614,66 +613,8 @@ async function hasColumn(table: string, column: string): Promise<boolean> {
   return ok;
 }
 
-export function syncEnabled(): boolean {
-  return process.env.POS_SYNC_ENABLED !== '0';
-}
-
-/**
- * Tulis nomor resi + referensi file resi ke Data Pesanan POS (tabel shipments* berdasarkan order).
- * Tidak mengubah status pesanan POS. Melempar Error kalau gagal (dipakai untuk status "gagal sinkron").
- */
-export async function syncAwbToPos(source: Source, posOrderId: number, awb: string, fileId: number): Promise<{ posStatus: string | null }> {
-  if (!syncEnabled()) throw new Error('Sinkron ke POS sedang dimatikan (POS_SYNC_ENABLED=0).');
-  if (source === MARKETPLACE) {
-    await prisma.$executeRawUnsafe(`UPDATE ${t(MP_ORDERS)} SET order_status = ?, last_update = UTC_TIMESTAMP() WHERE id = ? AND order_status = 'processing'`, READY_STATUS, posOrderId);
-    const status = (await posStatusOf([{ source, posOrderId }])).get(`${source}:${posOrderId}`);
-    if (!status) throw new Error('Pesanan ini sudah tidak ada di Data Marketplace POS.');
-    return { posStatus: status.posStatus };
-  }
-  const { ship, orders } = SOURCES[source];
-  if (!(await hasColumn(ship, 'wms_awb_file_id'))) {
-    throw new Error(`Kolom ${ship}.wms_awb_file_id belum ada di database POS. Jalankan migrasi 20261202_add_wms_awb_columns.sql.`);
-  }
-  const [hasProcessingAt, hasLastUpdate] = await Promise.all([hasColumn(orders, 'processing_at'), hasColumn(orders, 'last_update')]);
-
-  return prisma.$transaction(async (tx) => {
-    const n = await tx.$executeRawUnsafe(
-      `UPDATE ${t(ship)} SET tracking_number = ?, wms_awb_file_id = ?, wms_awb_synced_at = NOW() WHERE order_id = ?`,
-      awb, fileId, posOrderId,
-    );
-    if (!n) throw new Error('Data pengiriman (shipments) pesanan ini tidak ditemukan di POS.');
-
-    // Resi sudah terpasang -> pesanan siap kirim. Sama seperti ubah status di POS (olahan/action):
-    // order_status + updated_at + kolom waktu. Hanya dari "processing" (status lain tidak ditimpa).
-    // Jam pakai NOW() MySQL: kolom POS bertipe timestamp dengan zona waktu server (WIB); parameter Date dari Prisma
-    // dikirim sebagai UTC sehingga jamnya mundur 7 jam.
-    const sets = ['order_status = ?', 'updated_at = NOW()'];
-    if (hasProcessingAt) sets.push('processing_at = COALESCE(processing_at, NOW())');
-    if (hasLastUpdate) sets.push('last_update = NOW()');
-    await tx.$executeRawUnsafe(`UPDATE ${t(orders)} SET ${sets.join(', ')} WHERE id = ? AND order_status = 'processing'`, READY_STATUS, posOrderId);
-
-    const rows = await rawRows<{ order_status: string }[]>(tx, `SELECT order_status FROM ${t(orders)} WHERE id = ?`, posOrderId);
-    return { posStatus: rows[0]?.order_status ?? null };
-  });
-}
-
-/** Status pesanan POS setelah resi matched & tersinkron. */
+/** Status pesanan POS yang ditarik ke WMS: resinya sudah diisi Admin di POS. */
 export const READY_STATUS = 'ready_to_ship';
-
-/**
- * Lepas resi dari Data Pesanan POS (dipakai saat POS mengembalikan pesanan ke processing).
- * Hanya menghapus kalau nomor resi di POS memang resi yang ditulis WMS ini.
- */
-export async function releaseAwbInPos(source: Source, posOrderId: number, awb: string): Promise<number> {
-  if (!syncEnabled() || source === MARKETPLACE) return 0;
-  const ship = SOURCES[source].ship;
-  if (!(await hasColumn(ship, 'wms_awb_file_id'))) return 0;
-  return prisma.$executeRawUnsafe(
-    `UPDATE ${t(ship)} SET tracking_number = NULL, wms_awb_file_id = NULL, wms_awb_synced_at = NULL
-     WHERE order_id = ? AND tracking_number = ? AND wms_awb_file_id IS NOT NULL`,
-    posOrderId, awb,
-  );
-}
 
 export type PosAwbOwner = { source: Source; id: number; order_code: string; order_status: string; warehouse_id: number | null; warehouse_name: string | null };
 
@@ -707,24 +648,14 @@ export async function kunciPesananPos(tx: Prisma.TransactionClient, source: Sour
 }
 
 /**
- * Retur diterima: status pesanan POS shipped -> rts, kolom waktunya sama seperti Input Retur di POS.
- * Baris pesanan dikunci dulu. Pesanan yang sudah rts dibiarkan; status lain / gudang lain ditolak.
+ * Retur diterima: pesanan di POS harus berstatus Shipped atau sudah RTS. Status POS TIDAK diubah WMS; Admin
+ * mengubahnya sendiri di POS, sebelum atau sesudah barangnya diterima gudang. Baris pesanan dikunci dulu.
  */
-export async function markRtsInPos(tx: Prisma.TransactionClient, source: Source, posOrderId: number) {
-  const orders = tabelPesanan(source);
+export async function pastikanBisaRetur(tx: Prisma.TransactionClient, source: Source, posOrderId: number) {
   const o = await kunciPesananPos(tx, source, posOrderId);
-  if (o.order_status === 'rts') return;
-  if (o.order_status !== 'shipped') throw new HttpError(409, `Status pesanan ${o.order_code} di POS sekarang ${o.order_status}, bukan Shipped. Retur tidak bisa diproses.`);
-  if (!syncEnabled()) return;
-  const sets = ["order_status = 'rts'"];
-  if (source === MARKETPLACE) sets.push('last_update = UTC_TIMESTAMP()');
-  else {
-    sets.push('updated_at = NOW()');
-    if (await hasColumn(orders, 'processing_at')) sets.push('processing_at = COALESCE(processing_at, NOW())');
-    if (await hasColumn(orders, 'last_update')) sets.push('last_update = NOW()');
+  if (o.order_status !== 'shipped' && o.order_status !== 'rts') {
+    throw new HttpError(409, `Status pesanan ${o.order_code} di POS sekarang ${o.order_status}, bukan Shipped / RTS. Retur tidak bisa diproses.`);
   }
-  await tx.$executeRawUnsafe(`UPDATE ${t(orders)} SET ${sets.join(', ')} WHERE id = ?`, posOrderId);
-  await tx.stagedOrder.updateMany({ where: { source, posOrderId }, data: { posStatus: 'rts' } });
 }
 
 /** Status terbaru di POS untuk beberapa pesanan. Kunci "CRM:123". */
@@ -741,16 +672,6 @@ export async function posStatusOf(list: { source: string; posOrderId: number }[]
     }
   }
   return out;
-}
-
-/** Nomor resi yang tercatat di POS untuk satu pesanan (null kalau kosong). */
-export async function posAwbOf(source: Source, posOrderId: number): Promise<string | null> {
-  const rows = await rawRows<{ tracking_number: string | null }[]>(prisma,
-    source === MARKETPLACE ? `SELECT tracking_number FROM ${t(MP_ORDERS)} WHERE id = ?` : `SELECT tracking_number FROM ${t(SOURCES[source].ship)} WHERE order_id = ? LIMIT 1`,
-    posOrderId,
-  );
-  const v = rows[0]?.tracking_number?.trim();
-  return v ? v : null;
 }
 
 /** ID pesanan POS dari kode pesanan (untuk notifikasi POS yang hanya membawa order_code). */

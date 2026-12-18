@@ -1,7 +1,6 @@
 import prisma from '@/lib/db';
 import { fail, handle, ok, requireUser } from '@/lib/auth';
 import { serialize, stagedInclude } from '@/lib/staged';
-import { syncOrderToPos } from '@/lib/resi';
 import { ROLES } from '@/lib/access';
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -27,7 +26,6 @@ export const GET = handle(async (_req: Request, ctx: Ctx) => {
 // Aksi pesanan:
 //  skip       : Lewati dari proses resi (TIDAK membatalkan pesanan di POS)
 //  unskip     : proses kembali
-//  sync       : ulangi sinkron resi ke POS (aman diulang)
 //  create_awb : Buat Resi lewat integrasi resmi Ninja (belum tersedia)
 export const POST = handle(async (req: Request, ctx: Ctx) => {
   const me = await requireUser(ROLES.RESI_WH);
@@ -47,10 +45,6 @@ export const POST = handle(async (req: Request, ctx: Ctx) => {
   if (action === 'unskip') {
     await prisma.stagedOrder.updateMany({ where: { id, matchStatus: 'SKIPPED' }, data: { matchStatus: 'WAITING_AWB', matchNote: `Diproses kembali oleh ${me.username}` } });
     return ok(null, `Pesanan ${o.orderCode} kembali ke Waiting AWB.`);
-  }
-  if (action === 'sync') {
-    const r = await syncOrderToPos(id);
-    return r.ok ? ok(null, `Resi ${o.awbNumber} tersinkron ke POS.`) : fail(`Sinkron gagal: ${r.error}`, 502);
   }
   if (action === 'create_awb') {
     return fail('Buat Resi butuh integrasi resmi Ninja Xpress (akun & API key) yang belum tersedia. Buat resi di dashboard Ninja lalu upload PDF-nya.', 501);

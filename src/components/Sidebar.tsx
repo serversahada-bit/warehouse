@@ -30,7 +30,7 @@ import {
 import { useUser } from './UserContext';
 import { canAccess, ROLE_LABEL } from '@/lib/access';
 
-type Counts = { pendingInbound: number; pendingOutbound: number; pendingRts: number; pesananBatal: number; pendingOpname: number; matchedUnprinted: number; syncFailed: number };
+type Counts = { pendingInbound: number; pendingOutbound: number; pendingRts: number; pesananBatal: number; pendingOpname: number; matchedUnprinted: number };
 type Child = { href: string; label: string; icon: LucideIcon; countKey?: keyof Counts; roles?: string[] };
 type Group = { key: string; label: string; icon: LucideIcon; href?: string; children: Child[] };
 

@@ -1,8 +1,9 @@
 // Inbound RTS (retur): resi di-scan -> isi pesanan dibaca dari POS -> tiap barang diisi jumlah good & bad.
-//  - Leader: langsung APPROVED (stok bertambah, status POS shipped -> rts).
-//  - Packer: PENDING; stok & status POS baru berubah saat Leader approve (good/bad boleh dikoreksi).
+//  - Leader: langsung APPROVED (stok bertambah). Status POS tidak diubah WMS: Admin mengubahnya ke RTS di POS.
+//  - Packer: PENDING; stok baru bertambah saat Leader approve (good/bad boleh dikoreksi).
 //  - Resi yang tidak ada di POS: input manual, hanya menambah stok.
-// Input Retur di POS tidak menambah stok, jadi pesanan yang sudah rts di POS tetap boleh dicatat di sini (sekali).
+// Pesanan harus Shipped atau sudah RTS di POS. Input Retur di POS tidak menambah stok, jadi pesanan yang sudah
+// rts di POS tetap boleh dicatat di sini (sekali).
 
 import type { Prisma } from '@prisma/client';
 import prisma from './db';
@@ -11,7 +12,7 @@ import { CAN } from './access';
 import { dateOnly, todayInput } from './format';
 import { nextReturKode } from './kode';
 import {
-  applyPosStock, fetchPosOrders, getStockItem, isItemType, isSource, listWarehouses, markRtsInPos, posOrderIdsByCode, posOrdersByAwb, sumberAktif, warehouseId, warehouseInfo,
+  applyPosStock, fetchPosOrders, getStockItem, isItemType, isSource, listWarehouses, pastikanBisaRetur, posOrderIdsByCode, posOrdersByAwb, sumberAktif, warehouseId, warehouseInfo,
   type ItemType, type PosOrder, type Source,
 } from './pos';
 import { bersihKode } from './scan';
@@ -73,7 +74,7 @@ async function alasanTolak(o: PosOrder): Promise<string | null> {
     return `Pesanan ${o.order_code} dikirim dari ${asal}. Di sini hanya retur untuk ${(await warehouseInfo()).name}.`;
   }
   if (o.order_status !== 'shipped' && o.order_status !== 'rts') {
-    return `Status pesanan ${o.order_code} di POS adalah ${o.order_status}, bukan Shipped. Cek dulu status pesanannya di POS.`;
+    return `Status pesanan ${o.order_code} di POS adalah ${o.order_status}, bukan Shipped / RTS. Cek dulu status pesanannya di POS.`;
   }
   return null;
 }
@@ -134,9 +135,9 @@ function isiJumlah<T extends Omit<Barang, 'qtyGood' | 'qtyBad'>>(barang: T[], ju
   return hasil;
 }
 
-/** Stok masuk + status POS. Selalu di transaksi yang sama dengan status retur APPROVED. */
+/** Stok masuk (status POS dicek, tidak diubah). Selalu di transaksi yang sama dengan status retur APPROVED. */
 async function terapkan(tx: Tx, r: { kode: string; noResi: string | null; source: string | null; posOrderId: number | null; orderCode: string | null }, items: Barang[], me: SessionUser) {
-  if (r.source && isSource(r.source) && r.posOrderId) await markRtsInPos(tx, r.source, r.posOrderId);
+  if (r.source && isSource(r.source) && r.posOrderId) await pastikanBisaRetur(tx, r.source, r.posOrderId);
   const asal = [r.orderCode && `pesanan ${r.orderCode}`, r.noResi && `resi ${r.noResi}`].filter(Boolean).join(', ');
   // Urutan tetap, supaya dua retur serentak mengunci baris stok dengan urutan yang sama
   for (const i of [...items].sort((a, b) => a.itemType.localeCompare(b.itemType) || a.productId - b.productId)) {

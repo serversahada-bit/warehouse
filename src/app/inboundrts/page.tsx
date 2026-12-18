@@ -104,7 +104,7 @@ function InboundRtsPage() {
   };
 
   const hapus = async (r: Rts) => {
-    if (!(await confirmBox(`Hapus ${r.kode}?`, 'Stok dan status POS belum berubah. Paketnya bisa di-scan lagi.', 'Ya, hapus'))) return;
+    if (!(await confirmBox(`Hapus ${r.kode}?`, 'Stok belum berubah. Paketnya bisa di-scan lagi.', 'Ya, hapus'))) return;
     try {
       toastOk((await api(`/api/rts/${r.id}`, { method: 'DELETE' })).message);
     } catch (err) {

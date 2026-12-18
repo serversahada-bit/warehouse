@@ -12,7 +12,7 @@ import { buatResiGabungan, pesanHilang, type ResiGabungan } from './resiGabungan
 
 type Result = {
   uploadId: number; status: 'OK' | 'FAILED'; error?: string; items: UploadItem[];
-  matched: number; unmatched: number; failed: number; sync?: { orderCode?: string; ok: boolean; error?: string }[];
+  matched: number; unmatched: number; failed: number;
   batch: { id: number; kode: string } | null;
 };
 /** Hasil satu file. `error` = file gagal total (bukan PDF, terlalu besar, koneksi putus, ...). */
@@ -113,7 +113,6 @@ export default function UploadResiModal({ open, target, marketplace, waitingCoun
 
   const jumlah = (k: 'matched' | 'unmatched' | 'failed') => results.reduce((n, r) => n + (r.res?.[k] ?? 0), 0);
   const matchedIds = idMatched(results);
-  const syncGagal = results.flatMap((r) => r.res?.sync ?? []).filter((s) => !s.ok);
 
   const tutup = () => {
     if (!busy) onClose();
@@ -213,11 +212,6 @@ export default function UploadResiModal({ open, target, marketplace, waitingCoun
               ))}
             </table>
           </div>
-          {syncGagal.length > 0 && (
-            <p className="m-0 text-xs text-red-600">
-              Gagal sinkron POS: {syncGagal.map((s) => `${s.orderCode} (${s.error})`).join('; ')}. Resi tetap tersimpan di WMS — gunakan tombol Retry Sinkron.
-            </p>
-          )}
         </div>
       )}
     </Modal>

@@ -141,8 +141,6 @@ const CHIP: Record<string, [string, string, React.ReactNode]> = {
   NOT_PRINTED: ['chip--cancel', 'NOT PRINTED', <Printer key="i" size={14} />],
   PRINTED: ['chip--cetak', 'PRINTED', <Printer key="i" size={14} />],
   REPRINTED: ['chip--reprint', 'REPRINTED', <Printer key="i" size={14} />],
-  SYNC_FAILED: ['chip--rejected', 'GAGAL SINKRON POS', <XCircle key="i" size={14} />],
-  SYNCED: ['chip--approved', 'SINKRON POS', <Check key="i" size={14} strokeWidth={3} />],
 };
 
 /** Status pesanan POS — label & warna sama dengan Data Pesanan POS. */

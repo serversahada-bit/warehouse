@@ -26,7 +26,7 @@ export const POST = handle(async (req: Request) => {
   const cols = [
     ['Order ID', 18], ['Sumber', 24], ['Tanggal', 19], ['Pelanggan', 22], ['No HP', 16], ['SKU / Produk', 40], ['Qty', 6],
     ['Ekspedisi', 12], ['No. Resi', 22], ['Status Pesanan (POS)', 16], ['Status Matching', 15], ['Status Cetak', 13],
-    ['Jumlah Cetak', 12], ['First Printed By', 15], ['First Printed At', 19], ['Batch ID', 14], ['Sinkron POS', 12],
+    ['Jumlah Cetak', 12], ['First Printed By', 15], ['First Printed At', 19], ['Batch ID', 14],
   ] as const;
   const header = ws.addRow(cols.map((c) => c[0]));
   header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -51,7 +51,6 @@ export const POST = handle(async (req: Request) => {
       o.firstPrintedBy ?? '',
       o.firstPrintedAt ? tglJam(o.firstPrintedAt) : '',
       kodeBatch(o),
-      o.syncStatus === 'SYNCED' ? 'OK' : o.syncStatus === 'FAILED' ? 'GAGAL' : '-',
     ]).alignment = { vertical: 'top', wrapText: true };
   }
 
