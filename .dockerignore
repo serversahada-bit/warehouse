@@ -1,0 +1,15 @@
+# Jangan bawa file lokal ke dalam image
+.git
+node_modules
+.next
+storage
+.env*
+*.sql
+*.sql.gz
+*.zip
+*.log
+deployment-*.txt
+*.tsbuildinfo
+next-env.d.ts
+.vscode
+Jalankan.bat
