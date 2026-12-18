@@ -39,6 +39,17 @@ export function warehouseId(): number {
 
 const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 
+/**
+ * Semua query mentah lewat sini. MySQL 8/9 (server) mengirim BIGINT untuk banyak ekspresi (CASE, COALESCE, IF, COUNT,
+ * UNIX_TIMESTAMP) yang di MariaDB (laptop) masih INT, dan Prisma meneruskannya sebagai BigInt. Akibatnya ID tidak cocok
+ * lagi (2n !== 2) dan Prisma menolak BigInt untuk kolom Int. Nilainya ID / jumlah, jauh di bawah batas aman Number.
+ */
+export async function rawRows<T = unknown>(db: Db, sql: string, ...params: unknown[]): Promise<T> {
+  const rows = await db.$queryRawUnsafe<Record<string, unknown>[]>(sql, ...params);
+  for (const r of rows) for (const k of Object.keys(r)) if (typeof r[k] === 'bigint') r[k] = Number(r[k]);
+  return rows as T;
+}
+
 // ---------------------------------------------------------------- Produk
 
 export type PosProduct = {
@@ -82,7 +93,7 @@ export async function listProducts(opts: { q?: string; status?: 'active' | 'inac
     const like = `%${opts.q}%`;
     params.push(like, like, like);
   }
-  const rows = await db.$queryRawUnsafe<ProductRow[]>(
+  const rows = await rawRows<ProductRow[]>(db,
     PRODUCT_SELECT(where.length ? `WHERE ${where.join(' AND ')}` : '') + ' ORDER BY p.id ASC',
     ...params,
   );
@@ -90,7 +101,7 @@ export async function listProducts(opts: { q?: string; status?: 'active' | 'inac
 }
 
 export async function getProduct(id: number, db: Db = prisma): Promise<PosProduct | null> {
-  const rows = await db.$queryRawUnsafe<ProductRow[]>(PRODUCT_SELECT('WHERE p.id = ?'), warehouseId(), id);
+  const rows = await rawRows<ProductRow[]>(db, PRODUCT_SELECT('WHERE p.id = ?'), warehouseId(), id);
   return rows[0] ? mapProduct(rows[0]) : null;
 }
 
@@ -106,7 +117,7 @@ export type ProductInput = {
 
 /** Validasi sama dengan POS (/api/products): Nama Produk & SKU wajib, SKU unik. */
 export async function assertSkuFree(sku: string, exceptId?: number, db: Db = prisma) {
-  const rows = await db.$queryRawUnsafe<{ n: bigint }[]>(
+  const rows = await rawRows<{ n: bigint }[]>(db,
     `SELECT COUNT(*) AS n FROM ${t('products')} WHERE sku = ?${exceptId ? ' AND id <> ?' : ''}`,
     ...(exceptId ? [sku, exceptId] : [sku]),
   );
@@ -120,7 +131,7 @@ export async function createProduct(p: ProductInput, db: Db = prisma): Promise<n
      VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
     p.product_name, p.product_code, p.sku, p.price, p.weight_gram, p.status, p.image_url,
   );
-  const rows = await db.$queryRawUnsafe<{ id: bigint }[]>(`SELECT id FROM ${t('products')} WHERE sku = ? LIMIT 1`, p.sku);
+  const rows = await rawRows<{ id: bigint }[]>(db, `SELECT id FROM ${t('products')} WHERE sku = ? LIMIT 1`, p.sku);
   return num(rows[0]?.id);
 }
 
@@ -180,7 +191,7 @@ export async function listGifts(opts: { q?: string; status?: 'active' | 'inactiv
     const like = `%${opts.q}%`;
     params.push(like, like);
   }
-  const rows = await db.$queryRawUnsafe<GiftRow[]>(
+  const rows = await rawRows<GiftRow[]>(db,
     (await giftSelect(where.length ? `WHERE ${where.join(' AND ')}` : '')) + ' ORDER BY g.gift_name ASC',
     ...params,
   );
@@ -188,7 +199,7 @@ export async function listGifts(opts: { q?: string; status?: 'active' | 'inactiv
 }
 
 export async function getGift(id: number, db: Db = prisma): Promise<PosGift | null> {
-  const rows = await db.$queryRawUnsafe<GiftRow[]>(await giftSelect('WHERE g.id = ?'), warehouseId(), id);
+  const rows = await rawRows<GiftRow[]>(db, await giftSelect('WHERE g.id = ?'), warehouseId(), id);
   return rows[0] ? mapGift(rows[0]) : null;
 }
 
@@ -263,7 +274,7 @@ export async function applyPosStock(tx: Prisma.TransactionClient, c: StockChange
   const st = STOCK_TABLE[c.itemType];
 
   await tx.$executeRawUnsafe(`INSERT IGNORE INTO ${t(st.table)} (${st.idCol}, warehouse_id) VALUES (?, ?)`, c.itemId, wh);
-  const rows = await tx.$queryRawUnsafe<{ stock: number; bad_stock: number }[]>(
+  const rows = await rawRows<{ stock: number; bad_stock: number }[]>(tx,
     `SELECT stock, bad_stock FROM ${t(st.table)} WHERE ${st.idCol} = ? AND warehouse_id = ? FOR UPDATE`,
     c.itemId, wh,
   );
@@ -284,7 +295,7 @@ export async function applyPosStock(tx: Prisma.TransactionClient, c: StockChange
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NOW())`,
     c.itemType, c.itemId, c.stockType, wh, before, c.delta, after, reason,
   );
-  const idRow = await tx.$queryRawUnsafe<{ id: bigint }[]>('SELECT LAST_INSERT_ID() AS id');
+  const idRow = await rawRows<{ id: bigint }[]>(tx, 'SELECT LAST_INSERT_ID() AS id');
   const adjustmentId = num(idRow[0]?.id);
 
   await tx.stockMovement.create({
@@ -310,9 +321,9 @@ export async function applyPosStock(tx: Prisma.TransactionClient, c: StockChange
 
 /** Riwayat stok produk/hadiah di gudang ini, langsung dari POS (termasuk penyesuaian dari POS sendiri). */
 export async function stockHistory(itemType: ItemType, itemId: number) {
-  const rows = await prisma.$queryRawUnsafe<
+  const rows = await rawRows<
     { id: number; stock_type: string; quantity_before: number; quantity_change: number; quantity_after: number; reason: string | null; created_ts: number | string; created_by_name: string | null }[]
-  >(
+  >(prisma,
     // UNIX_TIMESTAMP -> waktu absolut (kolom POS menyimpan jam WIB); dibaca mentah, jam WIB dikira UTC (+7 jam saat ditampilkan).
     `SELECT ia.id, ia.stock_type, ia.quantity_before, ia.quantity_change, ia.quantity_after, ia.reason,
             UNIX_TIMESTAMP(ia.created_at) AS created_ts, u.name AS created_by_name
@@ -336,7 +347,7 @@ export async function stockOutByOrders(itemType: ItemType, itemId: number): Prom
   const out: StockOut[] = [];
   for (const s of Object.values(SOURCES)) {
     for (const items of s.items) {
-      const rows = await prisma.$queryRawUnsafe<(Omit<StockOut, 'created_at' | 'qty' | 'sumber'> & { qty: unknown; created_ts: number | string })[]>(
+      const rows = await rawRows<(Omit<StockOut, 'created_at' | 'qty' | 'sumber'> & { qty: unknown; created_ts: number | string })[]>(prisma,
         `SELECT o.order_code, o.order_status, SUM(oi.qty) AS qty, UNIX_TIMESTAMP(o.created_at) AS created_ts,
                 (SELECT MAX(NULLIF(sh.tracking_number, '')) FROM ${t(s.ship)} sh WHERE sh.order_id = o.id) AS tracking_number
          FROM ${t(items)} oi JOIN ${t(s.orders)} o ON o.id = oi.order_id
@@ -349,7 +360,7 @@ export async function stockOutByOrders(itemType: ItemType, itemId: number): Prom
     }
   }
   if (itemType === 'product' && (await sumberAktif()).includes(MARKETPLACE)) {
-    const rows = await prisma.$queryRawUnsafe<(Omit<StockOut, 'created_at' | 'qty'> & { qty: unknown; created_ts: number | bigint })[]>(
+    const rows = await rawRows<(Omit<StockOut, 'created_at' | 'qty'> & { qty: unknown; created_ts: number | bigint })[]>(prisma,
       `SELECT o.order_code, o.order_status, o.marketplace AS sumber, SUM(oi.qty) AS qty, ${epochUtc('o.created_at')} AS created_ts, NULLIF(o.tracking_number, '') AS tracking_number
        FROM ${t(MP_ITEMS)} oi JOIN ${t(MP_ORDERS)} o ON o.id = oi.order_id
        WHERE o.warehouse_id = ? AND o.stock_state = 'deducted' AND oi.qty > 0 AND oi.product_id = ?
@@ -390,7 +401,7 @@ let adaMarketplace = false;
 /** Semua sumber pesanan yang tabelnya ada: database POS versi lama belum punya Data Marketplace. */
 export async function sumberAktif(db: Db = prisma): Promise<Source[]> {
   if (!adaMarketplace) {
-    const rows = await db.$queryRawUnsafe<{ n: bigint }[]>('SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (?, ?)', posDbName(), MP_ORDERS, MP_ITEMS);
+    const rows = await rawRows<{ n: bigint }[]>(db, 'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (?, ?)', posDbName(), MP_ORDERS, MP_ITEMS);
     adaMarketplace = num(rows[0]?.n) === 2;
   }
   const soscom = Object.keys(SOURCES) as SumberSoscom[];
@@ -458,7 +469,7 @@ export async function fetchPosOrders(source: Source, filter: { status: string; w
   }
   if (source === MARKETPLACE) return pesananMarketplace(where, params, db);
   const s = SOURCES[source];
-  const rows = await db.$queryRawUnsafe<OrderRow[]>(
+  const rows = await rawRows<OrderRow[]>(db,
     `SELECT o.id, o.order_code, o.order_status, UNIX_TIMESTAMP(COALESCE(o.processing_at, o.created_at)) AS tanggal,
             COALESCE(NULLIF(ca.receiver_name, ''), c.name, '-') AS customer_name,
             COALESCE(NULLIF(ca.whatsapp_number, ''), c.whatsapp_number) AS phone,
@@ -490,7 +501,7 @@ export async function fetchPosOrders(source: Source, filter: { status: string; w
                   LEFT JOIN ${t('products')} p ON p.id = x.product_id
                   LEFT JOIN ${t('gifts')} g ON g.id = x.gift_id`)
     .join(' UNION ALL ');
-  const items = await db.$queryRawUnsafe<ItemRow[]>(itemSql, ...s.items.flatMap(() => ids));
+  const items = await rawRows<ItemRow[]>(db, itemSql, ...s.items.flatMap(() => ids));
 
   return rows.map((r) => ({
     ...r,
@@ -525,7 +536,7 @@ type MpRow = {
 
 /** `where` memakai alias `o`. */
 async function pesananMarketplace(where: string, params: unknown[], db: Db): Promise<PosOrder[]> {
-  const rows = await db.$queryRawUnsafe<MpRow[]>(
+  const rows = await rawRows<MpRow[]>(db,
     `SELECT o.id, o.order_code, o.order_status, ${epochUtc('o.processing_at')} AS tanggal, o.customer_name, o.whatsapp_number,
             NULLIF(CONCAT_WS(', ', NULLIF(o.address, ''), NULLIF(o.district, ''), NULLIF(o.city, ''), NULLIF(o.province, '')), '') AS address,
             o.courier_name, o.tracking_number, o.payment_method, o.total_product_price, o.keterangan, o.warehouse_id,
@@ -534,7 +545,7 @@ async function pesananMarketplace(where: string, params: unknown[], db: Db): Pro
     ...params,
   );
   if (!rows.length) return [];
-  const items = await db.$queryRawUnsafe<{ order_id: number; product_id: number | null; product_name: string; qty: number; sku: string | null; product_code: string | null }[]>(
+  const items = await rawRows<{ order_id: number; product_id: number | null; product_name: string; qty: number; sku: string | null; product_code: string | null }[]>(db,
     `SELECT oi.order_id, oi.product_id, oi.product_name, oi.qty, p.sku, p.product_code
      FROM ${t(MP_ITEMS)} oi LEFT JOIN ${t('products')} p ON p.id = oi.product_id
      WHERE oi.order_id IN (${rows.map(() => '?').join(',')}) ORDER BY oi.id`,
@@ -562,7 +573,7 @@ export async function marketplaceByKode(kode: string[]): Promise<PosOrder[]> {
 /** pcs per produk di pesanan marketplace gudang ini yang stoknya sudah dipotong POS tapi paketnya belum di-scan. */
 export async function diprosesMarketplace(db: Db): Promise<{ productId: number; qty: number }[]> {
   if (!(await sumberAktif(db)).includes(MARKETPLACE)) return [];
-  const rows = await db.$queryRawUnsafe<{ id: number; qty: unknown }[]>(
+  const rows = await rawRows<{ id: number; qty: unknown }[]>(db,
     `SELECT oi.product_id AS id, SUM(oi.qty) AS qty
      FROM ${t(MP_ITEMS)} oi JOIN ${t(MP_ORDERS)} o ON o.id = oi.order_id
      LEFT JOIN StagedOrder w ON w.source = '${MARKETPLACE}' AND w.posOrderId = o.id
@@ -577,7 +588,7 @@ export async function diprosesMarketplace(db: Db): Promise<{ productId: number; 
 /** Pesanan marketplace yang stoknya dipotong, di POS sudah dikirim, tapi tidak pernah di-scan. */
 export async function lupaScanMarketplace(hari: number): Promise<{ order_code: string; order_status: string; resi: string | null; kurir: string | null; ts: number | bigint }[]> {
   if (!(await sumberAktif()).includes(MARKETPLACE)) return [];
-  return prisma.$queryRawUnsafe(
+  return rawRows(prisma,
     `SELECT o.order_code, o.order_status, ${epochUtc('o.last_update')} AS ts, NULLIF(o.tracking_number, '') AS resi, o.courier_name AS kurir
      FROM ${t(MP_ORDERS)} o LEFT JOIN StagedOrder w ON w.source = '${MARKETPLACE}' AND w.posOrderId = o.id
      WHERE o.warehouse_id = ? AND o.stock_state = 'deducted' AND o.order_status IN ('shipped', 'completed') AND w.scannedAt IS NULL
@@ -594,7 +605,7 @@ const columnCache = new Map<string, boolean>();
 async function hasColumn(table: string, column: string): Promise<boolean> {
   const key = `${table}.${column}`;
   if (columnCache.has(key)) return columnCache.get(key)!;
-  const rows = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
+  const rows = await rawRows<{ n: bigint }[]>(prisma,
     'SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
     posDbName(), table, column,
   );
@@ -641,7 +652,7 @@ export async function syncAwbToPos(source: Source, posOrderId: number, awb: stri
     if (hasLastUpdate) sets.push('last_update = NOW()');
     await tx.$executeRawUnsafe(`UPDATE ${t(orders)} SET ${sets.join(', ')} WHERE id = ? AND order_status = 'processing'`, READY_STATUS, posOrderId);
 
-    const rows = await tx.$queryRawUnsafe<{ order_status: string }[]>(`SELECT order_status FROM ${t(orders)} WHERE id = ?`, posOrderId);
+    const rows = await rawRows<{ order_status: string }[]>(tx, `SELECT order_status FROM ${t(orders)} WHERE id = ?`, posOrderId);
     return { posStatus: rows[0]?.order_status ?? null };
   });
 }
@@ -673,7 +684,7 @@ export async function posOrdersByAwb(awb: string): Promise<PosAwbOwner[]> {
     const [dari, resi] = source === MARKETPLACE
       ? [`${t(MP_ORDERS)} o`, 'o.tracking_number']
       : [`${t(SOURCES[source].ship)} sh JOIN ${t(SOURCES[source].orders)} o ON o.id = sh.order_id`, 'sh.tracking_number'];
-    const rows = await prisma.$queryRawUnsafe<Omit<PosAwbOwner, 'source'>[]>(
+    const rows = await rawRows<Omit<PosAwbOwner, 'source'>[]>(prisma,
       `SELECT o.id, o.order_code, o.order_status, o.warehouse_id, w.warehouse_name
        FROM ${dari}
        LEFT JOIN ${t('warehouses')} w ON w.id = o.warehouse_id
@@ -687,7 +698,7 @@ export async function posOrdersByAwb(awb: string): Promise<PosAwbOwner[]> {
 
 /** Kunci baris pesanan POS selama transaksi berjalan. Pesanan yang sudah dihapus / milik gudang lain ditolak. */
 export async function kunciPesananPos(tx: Prisma.TransactionClient, source: Source, posOrderId: number): Promise<{ order_code: string; order_status: string }> {
-  const [o] = await tx.$queryRawUnsafe<{ order_code: string; order_status: string; warehouse_id: number | null }[]>(
+  const [o] = await rawRows<{ order_code: string; order_status: string; warehouse_id: number | null }[]>(tx,
     `SELECT order_code, order_status, warehouse_id FROM ${t(tabelPesanan(source))} WHERE id = ? FOR UPDATE`, posOrderId,
   );
   if (!o) throw new HttpError(404, 'Pesanan ini sudah tidak ada di POS.');
@@ -723,7 +734,7 @@ export async function posStatusOf(list: { source: string; posOrderId: number }[]
     const ids = list.filter((o) => o.source === source).map((o) => o.posOrderId);
     for (let i = 0; i < ids.length; i += 500) {
       const bagian = ids.slice(i, i + 500);
-      const rows = await prisma.$queryRawUnsafe<{ id: number; order_status: string; mp: string | null }[]>(
+      const rows = await rawRows<{ id: number; order_status: string; mp: string | null }[]>(prisma,
         `SELECT id, order_status, ${source === MARKETPLACE ? 'marketplace_status' : 'NULL'} AS mp FROM ${t(tabelPesanan(source))} WHERE id IN (${bagian.map(() => '?').join(',')})`, ...bagian,
       );
       for (const r of rows) out.set(`${source}:${Number(r.id)}`, { posStatus: r.order_status, mpStatus: r.mp });
@@ -734,7 +745,7 @@ export async function posStatusOf(list: { source: string; posOrderId: number }[]
 
 /** Nomor resi yang tercatat di POS untuk satu pesanan (null kalau kosong). */
 export async function posAwbOf(source: Source, posOrderId: number): Promise<string | null> {
-  const rows = await prisma.$queryRawUnsafe<{ tracking_number: string | null }[]>(
+  const rows = await rawRows<{ tracking_number: string | null }[]>(prisma,
     source === MARKETPLACE ? `SELECT tracking_number FROM ${t(MP_ORDERS)} WHERE id = ?` : `SELECT tracking_number FROM ${t(SOURCES[source].ship)} WHERE order_id = ? LIMIT 1`,
     posOrderId,
   );
@@ -745,7 +756,7 @@ export async function posAwbOf(source: Source, posOrderId: number): Promise<stri
 /** ID pesanan POS dari kode pesanan (untuk notifikasi POS yang hanya membawa order_code). */
 export async function posOrderIdsByCode(source: Source, codes: string[]): Promise<Map<string, number>> {
   if (!codes.length) return new Map();
-  const rows = await prisma.$queryRawUnsafe<{ id: number; order_code: string }[]>(
+  const rows = await rawRows<{ id: number; order_code: string }[]>(prisma,
     `SELECT id, order_code FROM ${t(tabelPesanan(source))} WHERE order_code IN (${codes.map(() => '?').join(',')})`,
     ...codes,
   );
@@ -754,7 +765,7 @@ export async function posOrderIdsByCode(source: Source, codes: string[]): Promis
 
 /** Semua gudang di POS (Setting Gudang), untuk pilihan gudang di Generate Order. */
 export async function listWarehouses(): Promise<{ id: number; name: string }[]> {
-  const rows = await prisma.$queryRawUnsafe<{ id: number; warehouse_name: string }[]>(`SELECT id, warehouse_name FROM ${t('warehouses')} ORDER BY id`);
+  const rows = await rawRows<{ id: number; warehouse_name: string }[]>(prisma, `SELECT id, warehouse_name FROM ${t('warehouses')} ORDER BY id`);
   return rows.map((r) => ({ id: Number(r.id), name: r.warehouse_name }));
 }
 
@@ -771,13 +782,13 @@ export async function gudangDiSini(): Promise<{ id: number; name: string }[]> {
 
 /** Alamat lengkap tiap gudang POS (pengirim di label tanpa resi). */
 export async function warehouseAddresses(): Promise<Map<number, string | null>> {
-  const rows = await prisma.$queryRawUnsafe<{ id: number; alamat: string | null }[]>(
+  const rows = await rawRows<{ id: number; alamat: string | null }[]>(prisma,
     `SELECT id, NULLIF(CONCAT_WS(', ', NULLIF(address, ''), NULLIF(district, ''), NULLIF(city, ''), NULLIF(province, '')), '') AS alamat FROM ${t('warehouses')}`,
   );
   return new Map(rows.map((r) => [Number(r.id), r.alamat]));
 }
 
 export async function warehouseInfo(): Promise<{ id: number; name: string }> {
-  const rows = await prisma.$queryRawUnsafe<{ warehouse_name: string }[]>(`SELECT warehouse_name FROM ${t('warehouses')} WHERE id = ?`, warehouseId());
+  const rows = await rawRows<{ warehouse_name: string }[]>(prisma, `SELECT warehouse_name FROM ${t('warehouses')} WHERE id = ?`, warehouseId());
   return { id: warehouseId(), name: rows[0]?.warehouse_name ?? `Gudang #${warehouseId()}` };
 }
