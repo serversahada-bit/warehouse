@@ -7,7 +7,7 @@
 import prisma from './db';
 import { HttpError } from './auth';
 import { nextNomorHarian } from './kode';
-import { applyPosStock, fetchPosOrders, isSoscom, kunciPesananPos, posStatusOf, SOURCES, t, warehouseId, type SumberSoscom } from './pos';
+import { applyPosStock, fetchPosOrders, isSoscom, kunciPesananPos, posStatusOf, rawRows, SOURCES, t, warehouseId, type SumberSoscom } from './pos';
 import { isiPesanan } from './retur';
 import { resetScan } from './scan';
 import type { SessionUser } from './session';
@@ -25,7 +25,7 @@ async function calon(): Promise<Calon[]> {
   await pastikanTitikAwal();
   const out: Calon[] = [];
   for (const source of Object.keys(SOURCES) as SumberSoscom[]) {
-    const rows = await prisma.$queryRawUnsafe<{ id: number; scannedAt: Date | null; ts: number | string }[]>(
+    const rows = await rawRows<{ id: number; scannedAt: Date | null; ts: number | string }[]>(prisma,
       `SELECT o.id, w.scannedAt, UNIX_TIMESTAMP(o.updated_at) AS ts
        FROM ${t(SOURCES[source].orders)} o
        LEFT JOIN StagedOrder w ON w.source = '${source}' AND w.posOrderId = o.id

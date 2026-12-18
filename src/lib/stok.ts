@@ -17,7 +17,7 @@
 
 import { Prisma, type PrismaClient } from '@prisma/client';
 import prisma from './db';
-import { diprosesMarketplace, giftIdOf, listGifts, listProducts, lupaScanMarketplace, SOURCES, t, warehouseId, type ItemType, type PosGift, type PosProduct, type SumberSoscom } from './pos';
+import { diprosesMarketplace, giftIdOf, listGifts, listProducts, lupaScanMarketplace, rawRows, SOURCES, t, warehouseId, type ItemType, type PosGift, type PosProduct, type SumberSoscom } from './pos';
 import { MARKETPLACE } from './types';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -62,7 +62,7 @@ async function diPesanan(db: Db): Promise<Map<string, { diproses: number; batal:
   for (const source of Object.keys(SOURCES) as SumberSoscom[]) {
     const s = SOURCES[source];
     for (const items of s.items) {
-      const rows = await db.$queryRawUnsafe<{ itemType: ItemType; id: number | null; diproses: unknown; batal: unknown }[]>(
+      const rows = await rawRows<{ itemType: ItemType; id: number | null; diproses: unknown; batal: unknown }[]>(db,
         `SELECT x.itemType, x.id, SUM(IF(x.batal, 0, x.qty)) AS diproses, SUM(IF(x.batal, x.qty, 0)) AS batal FROM (
            SELECT IF(oi.is_gift = 1, 'gift', 'product') AS itemType, IF(oi.is_gift = 1, ${giftIdOf('oi')}, oi.product_id) AS id,
                   oi.qty, o.order_status = 'cancelled' AS batal
@@ -129,7 +129,7 @@ export async function lupaScan(hari = 14) {
   tambah(MARKETPLACE, await lupaScanMarketplace(hari));
   for (const source of Object.keys(SOURCES) as SumberSoscom[]) {
     const s = SOURCES[source];
-    const rows = await prisma.$queryRawUnsafe<Baris[]>(
+    const rows = await rawRows<Baris[]>(prisma,
       `SELECT o.order_code, o.order_status, UNIX_TIMESTAMP(o.updated_at) AS ts,
               (SELECT MAX(NULLIF(sh.tracking_number, '')) FROM ${t(s.ship)} sh WHERE sh.order_id = o.id) AS resi,
               (SELECT MAX(sh.courier_name) FROM ${t(s.ship)} sh WHERE sh.order_id = o.id) AS kurir
