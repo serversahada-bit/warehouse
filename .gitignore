@@ -70,3 +70,6 @@ next-env.d.ts
 *.sql
 *.sql.gz
 *.zip
+
+# log deploy Coolify yang diunduh
+deployment-*.txt
