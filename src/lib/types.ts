@@ -187,6 +187,8 @@ export type PaketScan = {
 export type LupaScan = { source: string; orderCode: string; posStatus: string; noResi: string | null; courierName: string | null; waktu: string };
 /** OK = tercatat; DOBEL = sudah di-scan sebelumnya; DIPERBARUI = waktu & packer-nya diganti dengan yang sekarang; JANGAN_KIRIM = dibatalkan / RTS / resi lama; GAGAL = tidak dikenal atau belum diproses. */
 export type HasilScan = { hasil: 'OK' | 'DOBEL' | 'DIPERBARUI' | 'JANGAN_KIRIM' | 'GAGAL'; kode: string; pesan: string; catatan?: string; order?: PaketScan };
+/** Panjang alasan memperbarui waktu scan; muat di ScanEvent.catatan (200) bersama "Sebelumnya <packer>, <waktu>. Alasan: ". */
+export const ALASAN_MAKS = 120;
 /** Status marketplace yang berarti sudah batal / retur; istilahnya berbeda tiap marketplace. Sama dengan isCancelledInMarketplace di POS. */
 export const batalDiMarketplace = (status: string | null | undefined) => /batal|cancel|retur|refund|\brts\b|failed|gagal/i.test(status ?? '');
 /** Paketnya tidak boleh dikirim: batal / RTS di POS, atau sudah batal di marketplace walaupun status POS-nya belum diubah. */
