@@ -7,7 +7,7 @@ import { useUser } from '@/components/UserContext';
 import { CAN } from '@/lib/access';
 import { alertErr, api, bacaPilihan, confirmBox, toastOk } from '@/lib/client';
 import { WIB_MS, tgl, tglJam, todayInput } from '@/lib/format';
-import { batalDiMarketplace, itemRingkas, janganKirim, namaHadiah, type HasilScan, type PaketScan, type Warehouse } from '@/lib/types';
+import { ALASAN_MAKS, batalDiMarketplace, itemRingkas, janganKirim, namaHadiah, type HasilScan, type PaketScan, type Warehouse } from '@/lib/types';
 
 const MUAT_ULANG_MS = 5000; // scan dari komputer packer lain ikut tampil
 type Tab = 'BELUM' | 'SUDAH' | 'BATAL';
@@ -66,6 +66,7 @@ export default function ScanPackingPage() {
   const [kode, setKode] = useState('');
   const [antre, setAntre] = useState(0);
   const [hasil, setHasil] = useState<HasilScan | null>(null);
+  const [noHasil, setNoHasil] = useState(0);
   const [terputus, setTerputus] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const muatKe = useRef(0);
@@ -99,10 +100,11 @@ export default function ScanPackingPage() {
     };
   }, [load]);
 
-  // Alat scan mengetik seperti keyboard. Ketikan di luar kolom scan (mis. setelah mengklik tombol) diarahkan ke kolom scan.
+  // Alat scan mengetik seperti keyboard. Ketikan di luar kolom scan (mis. setelah mengklik tombol) diarahkan ke kolom scan, kecuali di kolom alasan.
   useEffect(() => {
     const keKolom = (e: KeyboardEvent) => {
       if (e.key.length !== 1 || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('.swal2-container')) return;
+      if (document.activeElement instanceof HTMLElement && document.activeElement.closest('[data-ketik-bebas]')) return;
       if (document.activeElement !== input.current) input.current?.focus();
     };
     document.addEventListener('keydown', keKolom, true);
@@ -111,17 +113,18 @@ export default function ScanPackingPage() {
 
   const tampil = (h: HasilScan) => {
     setHasil(h);
+    setNoHasil((n) => n + 1); // kartu baru, kolom alasannya kosong lagi
     bunyi(h.hasil);
   };
 
-  const simpan = (k: string, perbarui = false) => {
+  const simpan = (k: string, alasan?: string) => {
     // Diantrekan: scan berikutnya boleh masuk selagi yang sebelumnya masih disimpan
     setAntre((n) => n + 1);
     antrean.current = antrean.current.then(async () => {
       try {
-        tampil((await api<HasilScan>('/api/scan', { method: 'POST', json: { kode: k, perbarui } })).data);
+        tampil((await api<HasilScan>('/api/scan', { method: 'POST', json: alasan ? { kode: k, perbarui: true, alasan } : { kode: k } })).data);
       } catch (err) {
-        tampil({ hasil: 'GAGAL', kode: k, pesan: `Belum ${perbarui ? 'diperbarui' : 'tersimpan'}, scan ulang paket ini. (${err instanceof Error ? err.message : 'server tidak terhubung'})` });
+        tampil({ hasil: 'GAGAL', kode: k, pesan: `Belum ${alasan ? 'diperbarui' : 'tersimpan'}, scan ulang paket ini. (${err instanceof Error ? err.message : 'server tidak terhubung'})` });
       }
       setAntre((n) => n - 1);
     }).then(load);
@@ -132,10 +135,10 @@ export default function ScanPackingPage() {
     setKode('');
     if (k) simpan(k);
   };
-  const perbarui = (h: HasilScan) => {
+  const perbarui = (h: HasilScan, alasan: string) => {
     setHasil(null); // tombolnya hilang, jadi tidak bisa tertekan dua kali
     input.current?.focus(); // Enter dari alat scan berikutnya tidak boleh jatuh ke tombol
-    simpan(h.kode, true);
+    simpan(h.kode, alasan);
   };
 
   const batalkan = async (o: PaketScan) => {
@@ -209,7 +212,7 @@ export default function ScanPackingPage() {
         {terputus && <p className="m-0 mt-2 text-sm font-bold text-red-600" role="alert">Server tidak terhubung, daftar di bawah mungkin belum terbaru. Mencoba lagi otomatis…</p>}
       </form>
 
-      {hasil && <KartuHasil h={hasil} tanggal={tanggal} dicentang={dicentang} onPerbarui={() => perbarui(hasil)} />}
+      {hasil && <KartuHasil key={noHasil} h={hasil} tanggal={tanggal} dicentang={dicentang} onPerbarui={(alasan) => perbarui(hasil, alasan)} />}
 
       {warehouses.length > 1 && (
         <fieldset className="mcard px-4 py-3 mb-4">
@@ -292,8 +295,10 @@ export default function ScanPackingPage() {
   );
 }
 
-function KartuHasil({ h, tanggal, dicentang, onPerbarui }: { h: HasilScan; tanggal: string; dicentang: number[] | null; onPerbarui: () => void }) {
+function KartuHasil({ h, tanggal, dicentang, onPerbarui }: { h: HasilScan; tanggal: string; dicentang: number[] | null; onPerbarui: (alasan: string) => void }) {
   const { judul, icon: Icon, kelas } = TAMPILAN[h.hasil];
+  const [alasan, setAlasan] = useState('');
+  const alasanBersih = alasan.replace(/\s+/g, ' ').trim();
   const o = h.order;
   const tanggalBatch = o ? [...new Set(o.batches.map((b) => tanggalWib(b.createdAt)))] : [];
   const catatan = [
@@ -310,10 +315,30 @@ function KartuHasil({ h, tanggal, dicentang, onPerbarui }: { h: HasilScan; tangg
       </div>
       {h.hasil !== 'OK' && <p className="m-0 mt-2 text-base font-bold">{h.pesan}</p>}
       {h.hasil === 'DOBEL' && !o?.diambilAt && (
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button type="button" className="btn btn--primary" onClick={onPerbarui}><RefreshCw size={16} /> Perbarui ke waktu sekarang</button>
+        <form
+          className="mt-3 grid gap-2"
+          data-ketik-bebas
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (alasanBersih) onPerbarui(alasanBersih);
+          }}
+        >
+          <label className="text-sm font-bold" htmlFor="alasan-perbarui">Alasan memperbarui waktu scan (wajib)</label>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              id="alasan-perbarui"
+              className="form-input text-[var(--text)]"
+              style={{ flex: '1 1 320px', maxWidth: 560 }}
+              value={alasan}
+              onChange={(e) => setAlasan(e.target.value)}
+              maxLength={ALASAN_MAKS}
+              placeholder="Mis. paket dibongkar ulang karena isinya kurang"
+              autoComplete="off"
+            />
+            <button type="submit" className="btn btn--primary" disabled={!alasanBersih}><RefreshCw size={16} /> Perbarui ke waktu sekarang</button>
+          </div>
           <span className="text-sm">Abaikan kalau tidak perlu, langsung scan paket berikutnya.</span>
-        </div>
+        </form>
       )}
       {catatan.map((c) => <p key={String(c)} className="m-0 mt-2 text-sm font-bold text-amber-800">{c}</p>)}
       {o && (

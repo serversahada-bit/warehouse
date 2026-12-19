@@ -52,8 +52,8 @@ export async function daftarPaket(tanggal: string, gudangIds: number[]) {
 /** Alat scan bisa menambah spasi / karakter kontrol. */
 export const bersihKode = (mentah: string) => mentah.replace(/[\s\x00-\x1f]+/g, '').slice(0, 100);
 
-/** `perbarui` = paket yang sudah di-scan diganti waktu & packer-nya dengan yang sekarang. Stok dan jumlah paket tidak terpengaruh. */
-export async function scanPaket(mentah: string, username: string, perbarui = false): Promise<HasilScan> {
+/** `alasanPerbarui` diisi = paket yang sudah di-scan diganti waktu & packer-nya dengan yang sekarang, alasannya dicatat di riwayat. Stok dan jumlah paket tidak terpengaruh. */
+export async function scanPaket(mentah: string, username: string, alasanPerbarui?: string): Promise<HasilScan> {
   const kode = bersihKode(mentah);
   const gagal = (pesan: string, hasil: HasilScan['hasil'] = 'GAGAL', order?: PaketScan): HasilScan => ({ hasil, kode, pesan, order });
   if (!kode) return gagal('Barcode kosong, scan ulang.');
@@ -106,14 +106,14 @@ export async function scanPaket(mentah: string, username: string, perbarui = fal
   if (!baru) {
     const ada = await prisma.stagedOrder.findUniqueOrThrow({ where: { id: o.id }, select: paketSelect });
     const sebelumnya = `${ada.scannedBy ?? '-'}, ${tglJam(ada.scannedAt)}`;
-    if (perbarui && ada.scannedAt && !ada.diambilAt) {
+    if (alasanPerbarui && ada.scannedAt && !ada.diambilAt) {
       const ganti = await prisma.$transaction(async (tx) => {
         // Hanya kalau datanya masih sama dengan yang dibaca barusan (packer lain bisa memperbarui bersamaan)
         const { count } = await tx.stagedOrder.updateMany({ where: { id: o.id, scannedAt: ada.scannedAt, diambilAt: null }, data: { scannedAt, scannedBy: username } });
-        if (count) await tx.scanEvent.create({ data: { stagedOrderId: o.id, aksi: 'PERBARUI', kode, username, catatan: `Sebelumnya ${sebelumnya}` } });
+        if (count) await tx.scanEvent.create({ data: { stagedOrderId: o.id, aksi: 'PERBARUI', kode, username, catatan: `Sebelumnya ${sebelumnya}. Alasan: ${alasanPerbarui}`.slice(0, 200) } });
         return count > 0;
       });
-      if (ganti) return gagal(`Sekarang ${username}, ${tglJam(scannedAt)}. Sebelumnya ${sebelumnya}.`, 'DIPERBARUI', paketJson({ ...ada, scannedAt, scannedBy: username }, nama));
+      if (ganti) return gagal(`Sekarang ${username}, ${tglJam(scannedAt)}. Sebelumnya ${sebelumnya}. Alasan: ${alasanPerbarui}`, 'DIPERBARUI', paketJson({ ...ada, scannedAt, scannedBy: username }, nama));
       return gagal('Scan paket ini baru saja diubah orang lain. Scan ulang untuk melihat yang terbaru.');
     }
     return gagal(`Sudah di-scan oleh ${sebelumnya}. Tidak dihitung dua kali.${ada.diambilAt ? ' Paketnya sudah diambil kurir.' : ''}`, 'DOBEL', paketJson(ada, nama));
