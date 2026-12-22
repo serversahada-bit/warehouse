@@ -1,16 +1,15 @@
 import { fail, handle, HttpError, ok, requireUser } from '@/lib/auth';
-import { ROLES } from '@/lib/access';
 import { ambilLagi, daftarBatal, prosesBatal } from '@/lib/batal';
 
 export const GET = handle(async () => {
-  await requireUser(ROLES.WH);
+  await requireUser('pesananbatal');
   return ok(await daftarBatal());
 });
 
 // { aksi: 'KEMBALI' | 'TIDAK_ADA', pesanan: [{ source, posOrderId }], catatan } atau { aksi: 'AMBIL_LAGI', id }.
 // Tiap pesanan punya transaksi sendiri: satu yang gagal tidak membatalkan yang lain.
 export const POST = handle(async (req: Request) => {
-  const me = await requireUser(ROLES.WH);
+  const me = await requireUser('pesananbatal');
   const body = (await req.json()) as { aksi?: unknown; pesanan?: unknown; catatan?: unknown; id?: unknown };
   const { aksi } = body;
   if (aksi === 'AMBIL_LAGI') return ok(null, `Stok untuk pesanan ${await ambilLagi(Number(body.id), me)} sudah dipotong lagi.`);

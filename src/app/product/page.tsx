@@ -54,7 +54,7 @@ export default function ProductPage() {
     api<{ warehouse: { name: string } }>('/api/config').then((r) => setGudang(r.data.warehouse.name)).catch(() => {});
   }, []);
 
-  const isOps = CAN.requestStock(user.role);
+  const isOps = CAN.requestStock(user);
 
   const menuFor = (p: Product): KebabItem[] => {
     const items: KebabItem[] = [
@@ -71,7 +71,7 @@ export default function ProductPage() {
         { label: 'Lihat Outbound Req', icon: <ArrowUpFromLine size={15} />, onClick: () => router.push(`/outboundproduct?productId=${p.id}`) },
       );
     }
-    if (CAN.manageProduct(user.role)) items.push({ label: 'Edit Produk', icon: <Pencil size={15} />, onClick: () => setForm({ open: true, product: p }) });
+    if (CAN.manageProduct(user)) items.push({ label: 'Edit Produk', icon: <Pencil size={15} />, onClick: () => setForm({ open: true, product: p }) });
     return items;
   };
 

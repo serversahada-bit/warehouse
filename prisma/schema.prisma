@@ -15,6 +15,7 @@ datasource db {
 // =====================================================================
 
 enum Role {
+  SUPER_ADMIN // semua akses; satu-satunya yang mengelola user dan izinnya
   ADMIN_WH // Leader Warehouse (Danu)
   ADMIN_OPS // Requester (Erma)
   ADMIN_RESI // Operator resi (Intan)
@@ -76,7 +77,8 @@ model User {
   username  String   @unique @db.VarChar(50)
   name      String   @db.VarChar(100)
   password  String   @db.VarChar(100)
-  role      Role
+  role      Role // selain SUPER_ADMIN hanya label jabatan; aksesnya di kolom izin
+  izin      String?  @db.Text // JSON daftar izin menu & aksi (lib/access.ts). Kosong = bawaan role-nya
   aktif     Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -94,6 +96,20 @@ model User {
   resiFiles     ResiFile[]
   printEvents   PrintEvent[]
   printJobs     PrintJob[]
+  logDiubah     UserLog[]       @relation("UserLogTarget")
+}
+
+// Riwayat perubahan akun oleh Super Admin (role, izin, status aktif, password). Tidak pernah dihapus.
+model UserLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int // akun yang diubah
+  oleh      String   @db.VarChar(50) // username Super Admin
+  perubahan String   @db.Text
+  createdAt DateTime @default(now())
+
+  user User @relation("UserLogTarget", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 // ---------------- Stok (perubahan ditulis ke POS) ----------------
@@ -322,6 +338,10 @@ model StagedOrder {
   scannedBy      String?     @db.VarChar(50)
   diambilAt      DateTime? // Serah Terima Kurir: paket sudah diambil kurir (hanya di WMS, status POS tidak berubah)
   diambilBy      String?     @db.VarChar(50)
+  dibatalkanAt   DateTime? // Cancel dari Data All (hanya di WMS, POS tidak diubah): paketnya jangan dikirim
+  dibatalkanBy   String?     @db.VarChar(50)
+  alasanBatal    String?     @db.VarChar(200)
+  batalKode      String?     @db.VarChar(40) // StokPesanan.kode kalau stoknya ikut dikembalikan
   marketplace    String?     @db.VarChar(50) // Shopee / TikTok / Lazada, hanya untuk source MP
   storeName      String?     @db.VarChar(150)
   mpStatus       String?     @db.VarChar(100) // status menurut marketplace-nya, terpisah dari posStatus
@@ -346,6 +366,7 @@ model StagedOrder {
   @@index([matchStatus])
   @@index([printStatus])
   @@index([scannedAt, diambilAt])
+  @@index([dibatalkanAt])
 }
 
 // Riwayat Scan Packing & Serah Terima Kurir. Tidak pernah dihapus; kondisi terakhir ada di StagedOrder.scannedAt / diambilAt.

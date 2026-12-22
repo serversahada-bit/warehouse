@@ -25,7 +25,7 @@ type Buka = { jenis: 'SCAN'; order: PesananRetur } | { jenis: 'MANUAL'; resi: st
 function InboundRtsPage() {
   const user = useUser();
   const sp = useSearchParams();
-  const bolehInput = CAN.inputRts(user.role);
+  const bolehInput = CAN.inputRts(user);
   const [rows, setRows] = useState<Rts[] | null>(null);
   const [options, setOptions] = useState<StockOption[]>([]);
   const [status, setStatus] = useState(sp.get('status') ?? '');
@@ -115,7 +115,7 @@ function InboundRtsPage() {
 
   const menu = (r: Rts): KebabItem[] => {
     if (r.status !== 'PENDING') return [];
-    const leader = CAN.approveRts(user.role);
+    const leader = CAN.approveRts(user);
     return [
       ...(leader ? [{ label: 'Approve', icon: <CheckSquare size={16} />, onClick: () => setBuka({ jenis: 'APPROVE', retur: r }) }] : []),
       ...(leader || r.createdBy.id === user.id ? [{ label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => hapus(r), danger: true }] : []),

@@ -10,7 +10,8 @@
     "lint": "eslint",
     "db:push": "prisma db push",
     "db:seed": "node prisma/seed.mjs",
-    "db:setup": "prisma db push && node prisma/seed.mjs"
+    "db:setup": "prisma db push && node prisma/seed.mjs",
+    "db:superadmin": "node prisma/superadmin.mjs"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

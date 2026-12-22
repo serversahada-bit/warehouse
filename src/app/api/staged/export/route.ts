@@ -3,17 +3,18 @@ import prisma from '@/lib/db';
 import { handle, requireUser } from '@/lib/auth';
 import { attachment } from '@/lib/storage';
 import { stagedInclude, stagedWhere, type StagedFilter } from '@/lib/staged';
-import { kodeBatch, labelSumber } from '@/lib/types';
+import { kodeBatch, labelSumber, statusWms } from '@/lib/types';
 import { stampWib, tglJam } from '@/lib/format';
-import { ROLES } from '@/lib/access';
 
 const MATCH_LABEL: Record<string, string> = { WAITING_AWB: 'Waiting AWB', MATCHED: 'Matched', SKIPPED: 'Skipped' };
 const PRINT_LABEL: Record<string, string> = { NOT_PRINTED: 'Not Printed', PRINTED: 'Printed', REPRINTED: 'Reprinted' };
 
 // Export Excel (.xlsx) berdasarkan pilihan (ids) atau filter. Tidak mengubah status cetak.
+// tanpaStatusPos (Data All): kolom Status Pesanan (POS) tidak ikut, karena Data All tidak menarik status dari POS.
 export const POST = handle(async (req: Request) => {
-  await requireUser(ROLES.WH);
-  const body = (await req.json()) as { ids?: number[]; filter?: StagedFilter };
+  await requireUser('batch.operasi');
+  const body = (await req.json()) as { ids?: number[]; filter?: StagedFilter; tanpaStatusPos?: boolean };
+  const pos = body.tanpaStatusPos !== true;
   const orders = await prisma.stagedOrder.findMany({
     where: stagedWhere({ ...(body.filter ?? {}), ids: body.ids?.map(Number) }),
     include: stagedInclude,
@@ -23,11 +24,11 @@ export const POST = handle(async (req: Request) => {
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Data Pesanan');
-  const cols = [
+  const cols: [string, number][] = [
     ['Order ID', 18], ['Sumber', 24], ['Tanggal', 19], ['Pelanggan', 22], ['No HP', 16], ['SKU / Produk', 40], ['Qty', 6],
-    ['Ekspedisi', 12], ['No. Resi', 22], ['Status Pesanan (POS)', 16], ['Status Matching', 15], ['Status Cetak', 13],
-    ['Jumlah Cetak', 12], ['First Printed By', 15], ['First Printed At', 19], ['Batch ID', 14],
-  ] as const;
+    ['Ekspedisi', 12], ['No. Resi', 22], ...(pos ? [['Status Pesanan (POS)', 16] as [string, number]] : []), ['Status WMS', 14], ['Status Matching', 15], ['Status Cetak', 13],
+    ['Jumlah Cetak', 12], ['First Printed By', 15], ['First Printed At', 19], ['Batch ID', 14], ['Alasan Cancel', 30],
+  ];
   const header = ws.addRow(cols.map((c) => c[0]));
   header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   header.eachCell((c) => (c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4C1D95' } }));
@@ -44,13 +45,15 @@ export const POST = handle(async (req: Request) => {
       o.items.reduce((s, i) => s + i.qty, 0),
       [o.courierName, o.courierService].filter(Boolean).join(' '),
       o.awbNumber ?? o.posTracking ?? '', // resi matched WMS, atau resi yang tercatat di POS
-      o.posStatus,
+      ...(pos ? [o.posStatus] : []),
+      statusWms(o),
       MATCH_LABEL[o.matchStatus],
       PRINT_LABEL[o.printStatus],
       o.printCount,
       o.firstPrintedBy ?? '',
       o.firstPrintedAt ? tglJam(o.firstPrintedAt) : '',
       kodeBatch(o),
+      o.dibatalkanAt ? `${o.alasanBatal ?? ''} (${o.dibatalkanBy ?? '-'}, ${tglJam(o.dibatalkanAt)})` : '',
     ]).alignment = { vertical: 'top', wrapText: true };
   }
 

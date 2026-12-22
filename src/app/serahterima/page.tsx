@@ -175,13 +175,13 @@ export default function SerahTerimaPage() {
               {tab === 'MENUNGGU' && batalMp.length > 0 && (
                 <p className="m-0 mb-4 rounded-xl border-2 border-red-400 bg-red-50 px-4 py-3 text-sm font-bold text-red-800" role="alert">
                   {batalMp.length} paket marketplace batal setelah di-scan. Tarik paketnya dan jangan diberikan ke kurir: {batalMp.slice(0, 8).map((o) => o.orderCode).join(', ')}{batalMp.length > 8 ? ', …' : ''}.
-                  {CAN.cancelScan(user.role) ? ' Kembalikan barangnya ke rak, batalkan scan-nya di Scan Packing, lalu pastikan statusnya di POS Cancelled supaya stoknya kembali otomatis.' : ' Serahkan ke Leader.'}
+                  {CAN.cancelScan(user) ? ' Kembalikan barangnya ke rak, batalkan scan-nya di Scan Packing, lalu pastikan statusnya di POS Cancelled supaya stoknya kembali otomatis.' : ' Serahkan ke Leader.'}
                 </p>
               )}
               {tab === 'MENUNGGU' && batalSoscom.length > 0 && (
                 <p className="m-0 mb-4 rounded-xl border-2 border-red-400 bg-red-50 px-4 py-3 text-sm font-bold text-red-800" role="alert">
                   {batalSoscom.length} paket dibatalkan di POS setelah di-scan. Tarik paketnya dan jangan diberikan ke kurir: {batalSoscom.slice(0, 8).map((o) => o.orderCode).join(', ')}{batalSoscom.length > 8 ? ', …' : ''}.
-                  {CAN.cancelScan(user.role) ? ' Kembalikan barangnya lewat menu Pesanan Batal.' : ' Serahkan ke Leader untuk dikembalikan ke stok.'}
+                  {CAN.cancelScan(user) ? ' Kembalikan barangnya lewat menu Pesanan Batal.' : ' Serahkan ke Leader untuk dikembalikan ke stok.'}
                 </p>
               )}
               {sumber.length > 0 && (
@@ -211,7 +211,7 @@ export default function SerahTerimaPage() {
                           {tab === 'MENUNGGU' && <td><input type="checkbox" aria-label={`Pilih ${o.orderCode}`} checked={pilih.has(o.id)} disabled={janganKirim(o)} onChange={(e) => ganti([o.id], e.target.checked)} /></td>}
                           <td className="font-mono font-bold">
                             {o.orderCode}
-                            {tab === 'MENUNGGU' && (janganKirim(o) || o.posStatus === 'shipped') && <span className="block mt-1 font-sans">{batalDiMarketplace(o.mpStatus) && <span className="badge badge--rejected mr-1">{o.mpStatus}</span>}<PosStatusBadge status={o.posStatus} prefix="POS: " /></span>}
+                            {tab === 'MENUNGGU' && (janganKirim(o) || o.posStatus === 'shipped') && <span className="block mt-1 font-sans">{o.dibatalkanAt && <span className="badge badge--rejected mr-1" title={`${o.dibatalkanBy}: ${o.alasanBatal}`}>CANCEL WMS</span>}{batalDiMarketplace(o.mpStatus) && <span className="badge badge--rejected mr-1">{o.mpStatus}</span>}<PosStatusBadge status={o.posStatus} prefix="POS: " /></span>}
                           </td>
                           <td className="font-mono text-xs">{o.awbNumber ?? <span className="font-sans text-amber-700">Label internal</span>}</td>
                           <td className="wrap">{o.customerName}</td>
@@ -222,7 +222,7 @@ export default function SerahTerimaPage() {
                           {tab === 'DIAMBIL' && (
                             <td className="text-xs">
                               <div className="flex items-center gap-2">
-                                {CAN.cancelScan(user.role) && <button type="button" className="kebab" title="Batalkan tanda diambil" aria-label={`Batalkan tanda diambil ${o.orderCode}`} onClick={() => batalkan(o)}><Undo2 size={15} /></button>}
+                                {CAN.cancelScan(user) && <button type="button" className="kebab" title="Batalkan tanda diambil" aria-label={`Batalkan tanda diambil ${o.orderCode}`} onClick={() => batalkan(o)}><Undo2 size={15} /></button>}
                                 <div><b>{o.diambilBy}</b><span className="block text-[var(--text-muted)]">{tglJam(o.diambilAt)}</span></div>
                               </div>
                             </td>

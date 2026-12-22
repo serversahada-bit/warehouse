@@ -74,13 +74,13 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
   const menu = (r: StockRequest): KebabItem[] => {
     if (r.status !== 'PENDING') return [];
     const items: KebabItem[] = [];
-    if (CAN.approveStock(user.role)) {
+    if (CAN.approveStock(user) && (r.requestedBy.id !== user.id || user.role === 'SUPER_ADMIN')) {
       items.push(
         { label: 'Approve', icon: <CheckSquare size={16} />, onClick: () => setApproving({ r, action: 'APPROVE' }) },
         { label: 'Reject semua', icon: <Ban size={16} />, onClick: () => setApproving({ r, action: 'REJECT' }), danger: true },
       );
     }
-    if (user.role === 'ADMIN_WH' || r.requestedBy.id === user.id) items.push({ label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => hapus(r), danger: true });
+    if (CAN.approveStock(user) || r.requestedBy.id === user.id) items.push({ label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => hapus(r), danger: true });
     return items;
   };
 
@@ -89,8 +89,8 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
       <ActionBar
         left={
           <>
-            <h1 className="m-0 text-xl font-extrabold text-[#1f1235]">{label} Request{user.role === 'ADMIN_OPS' ? ' — pengajuan saya' : ''}</h1>
-            {CAN.requestStock(user.role) && (
+            <h1 className="m-0 text-xl font-extrabold text-[#1f1235]">{label} Request{CAN.approveStock(user) ? '' : ' — pengajuan saya'}</h1>
+            {CAN.requestStock(user) && (
               <button className="btn btn--soft" onClick={() => setMenambah(true)}>
                 {label} Produk <PlusCircle size={18} fill="#3b0764" color="#fff" />
               </button>

@@ -1,22 +1,29 @@
 'use client';
 
-import { FileSpreadsheet, Download, Printer, ListOrdered } from 'lucide-react';
+import { FileSpreadsheet, Download, Printer, ListOrdered, Boxes } from 'lucide-react';
 import { alertErr, downloadPost } from '@/lib/client';
+import { CAN, canAccess } from '@/lib/access';
+import { useUser } from '../UserContext';
 import type { StagedFilter } from '@/lib/staged';
 import { printResi } from './printFlow';
 
 /**
  * Aksi massal untuk pesanan terpilih, atau semua sesuai filter kalau tidak ada yang dipilih.
  * Export Excel & Download Resi tidak mengubah status cetak. Print Resi mencatat First Print / Reprint.
+ * Data All (`dataAll`): Export Excel tanpa kolom Status POS, ditambah Export Data Stok (total Qty per SKU).
  */
-export default function BulkActions({ selected, filter, total, tanpaResi, onPrinted, onClear }: {
+export default function BulkActions({ selected, filter, total, tanpaResi, dataAll, onPrinted, onClear }: {
   selected: number[];
   filter: StagedFilter;
   total: number;
   tanpaResi?: boolean; // batch Label Generator: tidak ada resi untuk di-download / dicetak
+  dataAll?: boolean;
   onPrinted: () => void;
   onClear?: () => void;
 }) {
+  const user = useUser();
+  const bolehOperasi = CAN.operateBatch(user);
+  const bolehRekap = canAccess(user, '/cetakrekap');
   const pakaiPilihan = selected.length > 0;
   const body = pakaiPilihan ? { ids: selected } : { filter };
   const label = pakaiPilihan ? `${selected.length} dipilih` : `semua ${total} sesuai filter`;
@@ -47,23 +54,30 @@ export default function BulkActions({ selected, filter, total, tanpaResi, onPrin
     window.open(`/cetakrekap?${p}`, '_blank');
   };
 
+  if (!bolehOperasi && !bolehRekap) return null;
+  const kosong = !total && !pakaiPilihan;
+
   return (
     <div className="flex flex-wrap items-center gap-2 mb-3 p-3 rounded-2xl border border-[var(--border)] bg-white/80">
       <span className="text-xs font-bold text-[var(--text-soft)] mr-1">Aksi untuk {label}:</span>
-      <button className="btn btn--secondary btn--sm" disabled={!total && !pakaiPilihan}
-        onClick={() => downloadPost('/api/staged/export', body, 'data-pesanan.xlsx').catch(alertErr)}>
+      {bolehOperasi && <button className="btn btn--secondary btn--sm" disabled={kosong}
+        onClick={() => downloadPost('/api/staged/export', dataAll ? { ...body, tanpaStatusPos: true } : body, 'data-pesanan.xlsx').catch(alertErr)}>
         <FileSpreadsheet size={14} /> Export Excel
-      </button>
-      {!tanpaResi && <button className="btn btn--secondary btn--sm" disabled={!total && !pakaiPilihan}
+      </button>}
+      {bolehOperasi && dataAll && <button className="btn btn--secondary btn--sm" disabled={kosong} title="Total Qty per SKU, tanpa pesanan yang di-cancel"
+        onClick={() => downloadPost('/api/staged/export-stok', body, 'data-stok.xlsx').catch(alertErr)}>
+        <Boxes size={14} /> Export Data Stok
+      </button>}
+      {bolehOperasi && !tanpaResi && <button className="btn btn--secondary btn--sm" disabled={kosong}
         onClick={() => downloadPost('/api/resi/download', body, 'resi.zip').catch(alertErr)}>
         <Download size={14} /> Download Resi
       </button>}
-      {!tanpaResi && <button className="btn btn--blue btn--sm" disabled={!total && !pakaiPilihan} onClick={printAll}>
+      {bolehOperasi && !tanpaResi && <button className="btn btn--blue btn--sm" disabled={kosong} onClick={printAll}>
         <Printer size={14} /> Print Resi
       </button>}
-      <button className="btn btn--secondary btn--sm" disabled={!total && !pakaiPilihan} onClick={cetakRekap}>
+      {bolehRekap && <button className="btn btn--secondary btn--sm" disabled={kosong} onClick={cetakRekap}>
         <ListOrdered size={14} /> Cetak Rekap Data
-      </button>
+      </button>}
       {pakaiPilihan && onClear && <button className="btn btn--cancel btn--sm" onClick={onClear}>Batal pilih</button>}
     </div>
   );

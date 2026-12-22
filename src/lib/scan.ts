@@ -12,7 +12,7 @@ import { janganKirim, MARKETPLACE, type HasilScan, type PaketScan } from './type
 
 export const paketSelect = {
   id: true, source: true, posOrderId: true, orderCode: true, awbNumber: true, customerName: true, courierName: true, posStatus: true, mpStatus: true, marketplace: true, warehouseId: true,
-  matchStatus: true, labelCount: true, scannedAt: true, scannedBy: true, diambilAt: true, diambilBy: true,
+  matchStatus: true, labelCount: true, scannedAt: true, scannedBy: true, diambilAt: true, diambilBy: true, dibatalkanAt: true, dibatalkanBy: true, alasanBatal: true,
   items: { select: { id: true, sku: true, productName: true, qty: true, isGift: true } },
   batches: { where: { batch: { sumber: { in: [...SUMBER_BATCH] } } }, orderBy: { batchId: 'desc' }, select: { batch: { select: { kode: true, createdAt: true } } } },
 } satisfies Prisma.StagedOrderSelect;
@@ -23,6 +23,7 @@ export const paketJson = (o: Baris, gudang: Map<number, string>): PaketScan => (
   warehouseId: o.warehouseId, warehouseName: o.warehouseId ? gudang.get(o.warehouseId) ?? `Gudang #${o.warehouseId}` : null, items: o.items,
   batches: o.batches.map(({ batch: b }) => ({ kode: b.kode, createdAt: b.createdAt.toISOString() })),
   scannedAt: o.scannedAt?.toISOString() ?? null, scannedBy: o.scannedBy, diambilAt: o.diambilAt?.toISOString() ?? null, diambilBy: o.diambilBy,
+  dibatalkanAt: o.dibatalkanAt?.toISOString() ?? null, dibatalkanBy: o.dibatalkanBy, alasanBatal: o.alasanBatal,
 });
 
 /** Pilihan gudang dari halaman, dibatasi ke gudang yang dikemas di sini. Tanpa pilihan = semuanya. */
@@ -82,6 +83,9 @@ export async function scanPaket(mentah: string, username: string, alasanPerbarui
   if (siap.length > 1) return gagal(`Kode ini dipakai ${siap.length} pesanan. Scan barcode nomor resinya, atau hubungi Leader.`);
 
   const o = siap[0];
+  if (o.dibatalkanAt) {
+    return gagal(`Pesanan ini di-CANCEL di Data All oleh ${o.dibatalkanBy ?? '-'}${o.alasanBatal ? `: ${o.alasanBatal}` : ''}. Jangan dikirim.`, 'JANGAN_KIRIM', paketJson(o, nama));
+  }
   // Status dibaca langsung dari POS supaya pembatalan yang baru saja terjadi tidak lolos; kalau gagal, pakai status terakhir di WMS
   const pos = isSource(o.source) ? await fetchPosOrders(o.source, { ids: [o.posOrderId] }).catch(() => null) : null;
   if (pos && !pos.length && o.source === MARKETPLACE) {
@@ -99,7 +103,7 @@ export async function scanPaket(mentah: string, username: string, alasanPerbarui
 
   const scannedAt = new Date();
   const baru = await prisma.$transaction(async (tx) => {
-    const { count } = await tx.stagedOrder.updateMany({ where: { id: o.id, scannedAt: null }, data: { scannedAt, scannedBy: username } });
+    const { count } = await tx.stagedOrder.updateMany({ where: { id: o.id, scannedAt: null, dibatalkanAt: null }, data: { scannedAt, scannedBy: username } });
     if (count) await tx.scanEvent.create({ data: { stagedOrderId: o.id, aksi: 'SCAN', kode, username } });
     return count > 0;
   });

@@ -1,11 +1,10 @@
 import prisma from '@/lib/db';
 import { fail, handle, ok, requireUser } from '@/lib/auth';
 import { processResiUpload } from '@/lib/resi';
-import { ROLES } from '@/lib/access';
 
 // Upload resi J&T / Ninja (PDF, boleh berisi banyak label). `targetOrderId` = Upload Ulang Resi untuk satu pesanan.
 export const POST = handle(async (req: Request) => {
-  const me = await requireUser(ROLES.RESI_WH);
+  const me = await requireUser('resi.match');
   const fd = await req.formData();
   const file = fd.get('file');
   if (!(file instanceof File) || !file.size) return fail('Pilih file PDF resi terlebih dahulu.');
@@ -23,7 +22,7 @@ export const POST = handle(async (req: Request) => {
 
 // Riwayat upload terakhir + hasil per halaman
 export const GET = handle(async () => {
-  await requireUser(ROLES.RESI_WH);
+  await requireUser('generateorder');
   const rows = await prisma.resiUpload.findMany({
     orderBy: { createdAt: 'desc' },
     take: 20,

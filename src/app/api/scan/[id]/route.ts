@@ -1,13 +1,12 @@
 import prisma from '@/lib/db';
 import { fail, handle, ok, requireUser } from '@/lib/auth';
-import { ROLES } from '@/lib/access';
 import { resetScan } from '@/lib/scan';
 
 type Ctx = { params: Promise<{ id: string }> };
 
 // Leader membatalkan scan yang salah
 export const DELETE = handle(async (_req: Request, ctx: Ctx) => {
-  const me = await requireUser(ROLES.WH);
+  const me = await requireUser('scan.batal');
   const id = Number((await ctx.params).id);
   if (!Number.isInteger(id)) return fail('Pesanan tidak ditemukan.', 404);
   const batal = await prisma.$transaction((tx) => resetScan(tx, id, 'Dibatalkan Leader', me.username));

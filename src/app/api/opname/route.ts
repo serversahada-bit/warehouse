@@ -1,11 +1,10 @@
 import prisma from '@/lib/db';
 import { handle, ok, requireUser } from '@/lib/auth';
-import { ROLES } from '@/lib/access';
 import { barangOpname, belumScanHariIni, opnameInclude, simpanOpname } from '@/lib/opname';
 
 // Daftar barang yang dihitung (tanpa angka sistem), paket hari ini yang belum di-scan, dan riwayat opname
 export const GET = handle(async () => {
-  await requireUser(ROLES.SCAN);
+  await requireUser('stockopname');
   const [barang, belumScan, riwayat] = await Promise.all([
     barangOpname(),
     belumScanHariIni(),
@@ -16,7 +15,7 @@ export const GET = handle(async () => {
 
 // { items: [{ itemType, productId, good, bad, keterangan, sistemGood, sistemBad }] }, angka sistemnya dari /api/opname/cek
 export const POST = handle(async (req: Request) => {
-  const me = await requireUser(ROLES.SCAN);
+  const me = await requireUser('stockopname');
   const { items } = (await req.json()) as { items?: unknown };
   const { opname, selisih } = await simpanOpname(items, me);
   return ok(opname, !selisih ? `Opname ${opname.kode} tersimpan, semua cocok.`

@@ -2,13 +2,12 @@ import prisma from '@/lib/db';
 import { fail, handle, ok, requireUser } from '@/lib/auth';
 import { dateOnly } from '@/lib/format';
 import { listProducts } from '@/lib/pos';
-import { ROLES } from '@/lib/access';
 
 // Rekap harian: pcs per produk & paket per ekspedisi yang keluar gudang, dihitung dari resi yang
 // pertama kali dicetak (First Print) pada tanggal tersebut (WIB). Semua tanggal & ekspedisi tampil.
 // Item hadiah tidak dihitung di kolom produk; totalnya dikembalikan terpisah di `hadiah`.
 export const GET = handle(async (req: Request) => {
-  await requireUser(ROLES.WH);
+  await requireUser('rekapharian');
   const sp = new URL(req.url).searchParams;
   const start = sp.get('start');
   const end = sp.get('end');

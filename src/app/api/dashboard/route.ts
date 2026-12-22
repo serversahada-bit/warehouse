@@ -1,26 +1,37 @@
 import prisma from '@/lib/db';
-import { handle, ok, requireUser } from '@/lib/auth';
-import { ROLES } from '@/lib/access';
+import { handle, HttpError, ok, requireUser } from '@/lib/auth';
+import { AKSES, CAN, punya, punyaSalah } from '@/lib/access';
 import { jumlahBatal } from '@/lib/batal';
+import { jumlahMenungguKurir } from '@/lib/serahTerima';
 import { produkDenganStok } from '@/lib/stok';
 
-export const GET = handle(async () => {
-  const me = await requireUser(ROLES.KANTOR);
-  const leader = me.role === 'ADMIN_WH';
-  const own = me.role === 'ADMIN_OPS' ? { requestedById: me.id } : {};
+// Dashboard, dan angka di menu sidebar (?ringkas=1, untuk semua user). Tiap angka hanya dihitung kalau user punya menunya.
+export const GET = handle(async (req: Request) => {
+  const me = await requireUser();
+  const ringkas = new URL(req.url).searchParams.get('ringkas') === '1';
+  if (!ringkas && !punya(me, 'dashboard')) throw new HttpError(403, 'Anda tidak punya akses untuk aksi ini.');
+  const own = CAN.approveStock(me) ? {} : { requestedById: me.id }; // tanpa izin Approve: hanya pengajuan sendiri
+  const request = punyaSalah(me, AKSES.REQUEST);
+  const nol = Promise.resolve(0);
 
-  const [products, byMatch, byPrint, rts, pendingIn, pendingOut, pendingRts, matchedUnprinted, total, pesananBatal, pendingOpname] = await Promise.all([
+  const [pendingIn, pendingOut, pendingRts, pesananBatal, pendingOpname, matchedUnprinted, menungguKurir] = await Promise.all([
+    request ? prisma.stockRequest.count({ where: { tipe: 'INBOUND', status: 'PENDING', ...own } }) : nol,
+    request ? prisma.stockRequest.count({ where: { tipe: 'OUTBOUND', status: 'PENDING', ...own } }) : nol,
+    punya(me, 'inboundrts') ? prisma.returRts.count({ where: { status: 'PENDING' } }) : nol,
+    punya(me, 'pesananbatal') ? jumlahBatal() : nol,
+    CAN.approveOpname(me) ? prisma.stockOpname.count({ where: { status: 'PENDING' } }) : nol,
+    prisma.stagedOrder.count({ where: { matchStatus: 'MATCHED', printStatus: 'NOT_PRINTED', dibatalkanAt: null } }),
+    punya(me, 'serahterima') ? jumlahMenungguKurir() : nol,
+  ]);
+  const angka = { pendingInbound: pendingIn, pendingOutbound: pendingOut, pendingRts, pesananBatal, pendingOpname, matchedUnprinted, menungguKurir };
+  if (ringkas) return ok(angka);
+
+  const [products, byMatch, byPrint, rts, total] = await Promise.all([
     produkDenganStok({ status: 'active' }),
     prisma.stagedOrder.groupBy({ by: ['matchStatus'], _count: { _all: true } }),
     prisma.stagedOrder.groupBy({ by: ['printStatus'], _count: { _all: true } }),
     prisma.returRts.count(),
-    prisma.stockRequest.count({ where: { tipe: 'INBOUND', status: 'PENDING', ...own } }),
-    prisma.stockRequest.count({ where: { tipe: 'OUTBOUND', status: 'PENDING', ...own } }),
-    prisma.returRts.count({ where: { status: 'PENDING' } }),
-    prisma.stagedOrder.count({ where: { matchStatus: 'MATCHED', printStatus: 'NOT_PRINTED' } }),
     prisma.stagedOrder.count(),
-    leader ? jumlahBatal() : 0,
-    leader ? prisma.stockOpname.count({ where: { status: 'PENDING' } }) : 0,
   ]);
   const m = (k: string) => byMatch.find((b) => b.matchStatus === k)?._count._all ?? 0;
   const p = (k: string) => byPrint.find((b) => b.printStatus === k)?._count._all ?? 0;
@@ -32,12 +43,7 @@ export const GET = handle(async () => {
       rts,
       total,
     },
-    pendingInbound: pendingIn,
-    pendingOutbound: pendingOut,
-    pendingRts,
-    pesananBatal,
-    pendingOpname,
-    matchedUnprinted,
+    ...angka,
     stock: products.map((x) => ({ id: x.id, kode: x.product_code, sku: x.sku, nama: x.product_name, tersedia: x.stock, diproses: x.diproses, batal: x.batal, total: x.total, badStock: x.bad_stock })),
   });
 });

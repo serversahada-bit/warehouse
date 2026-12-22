@@ -20,6 +20,7 @@ import {
   ClipboardCheck,
   Truck,
   Database,
+  Archive,
   ScanLine,
   Users,
   ChevronDown,
@@ -28,10 +29,10 @@ import {
   LogOut,
 } from 'lucide-react';
 import { useUser } from './UserContext';
-import { canAccess, ROLE_LABEL } from '@/lib/access';
+import { canAccess, punya, ROLE_LABEL, type Izin } from '@/lib/access';
 
-type Counts = { pendingInbound: number; pendingOutbound: number; pendingRts: number; pesananBatal: number; pendingOpname: number; matchedUnprinted: number };
-type Child = { href: string; label: string; icon: LucideIcon; countKey?: keyof Counts; roles?: string[] };
+type Counts = { pendingInbound: number; pendingOutbound: number; pendingRts: number; pesananBatal: number; pendingOpname: number; matchedUnprinted: number; menungguKurir: number };
+type Child = { href: string; label: string; icon: LucideIcon; countKey?: keyof Counts; izin?: Izin }; // izin = syarat angkanya tampil
 type Group = { key: string; label: string; icon: LucideIcon; href?: string; children: Child[] };
 
 export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
@@ -42,9 +43,8 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
 
   useEffect(() => {
     onClose();
-    if (user.role === 'PACKER') return; // tidak punya menu yang memakai angka ini
     let alive = true;
-    fetch('/api/dashboard', { cache: 'no-store' })
+    fetch('/api/dashboard?ringkas=1', { cache: 'no-store' })
       .then((r) => r.json())
       .then((j) => alive && j.ok && setCounts(j.data))
       .catch(() => {});
@@ -61,11 +61,11 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
       children: [
         { href: '/product', label: 'Product', icon: Boxes },
         { href: '/hadiah', label: 'Hadiah', icon: Gift },
-        { href: '/inboundproduct', label: 'Inbound Req', icon: ArrowDownToLine, countKey: 'pendingInbound', roles: ['ADMIN_WH'] },
-        { href: '/outboundproduct', label: 'Outbound Req', icon: ArrowUpFromLine, countKey: 'pendingOutbound', roles: ['ADMIN_WH'] },
-        { href: '/inboundrts', label: 'Inbound RTS', icon: LogIn, countKey: 'pendingRts', roles: ['ADMIN_WH'] },
-        { href: '/pesananbatal', label: 'Pesanan Batal', icon: PackageX, countKey: 'pesananBatal', roles: ['ADMIN_WH'] },
-        { href: '/stockopname', label: 'Stock Opname', icon: ClipboardCheck, countKey: 'pendingOpname', roles: ['ADMIN_WH'] },
+        { href: '/inboundproduct', label: 'Inbound Req', icon: ArrowDownToLine, countKey: 'pendingInbound', izin: 'request.approve' },
+        { href: '/outboundproduct', label: 'Outbound Req', icon: ArrowUpFromLine, countKey: 'pendingOutbound', izin: 'request.approve' },
+        { href: '/inboundrts', label: 'Inbound RTS', icon: LogIn, countKey: 'pendingRts', izin: 'rts.approve' },
+        { href: '/pesananbatal', label: 'Pesanan Batal', icon: PackageX, countKey: 'pesananBatal' },
+        { href: '/stockopname', label: 'Stock Opname', icon: ClipboardCheck, countKey: 'pendingOpname', izin: 'opname.approve' },
       ],
     },
     {
@@ -73,13 +73,16 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
       children: [
         { href: '/generateorder', label: 'Generate Order', icon: ListChecks },
         { href: '/batchhistory', label: 'Batch History', icon: Layers },
-        { href: '/dataall', label: 'Data All', icon: Database, countKey: 'matchedUnprinted', roles: ['ADMIN_WH'] },
+        { href: '/dataall', label: 'Data All', icon: Database, countKey: 'matchedUnprinted', izin: 'batch.operasi' },
+        { href: '/dataallold', label: 'Data All Old', icon: Archive },
         { href: '/scanpacking', label: 'Scan Packing', icon: ScanLine },
-        { href: '/serahterima', label: 'Serah Terima Kurir', icon: Truck },
+        { href: '/serahterima', label: 'Serah Terima Kurir', icon: Truck, countKey: 'menungguKurir' },
       ],
     },
     { key: 'user', label: 'Management User', icon: Users, href: '/managementuser', children: [] },
   ];
+
+  const aktif = (href: string) => pathname === href || pathname.startsWith(`${href}/`); // /dataall bukan /dataallold
 
   const logout = async () => {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -108,11 +111,11 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
 
         <nav className="sidebar__nav grid gap-2.5 content-start">
           {groups.map((g) => {
-            const kids = g.children.filter((c) => canAccess(user.role, c.href));
-            const selfOk = g.href ? canAccess(user.role, g.href) : kids.length > 0;
+            const kids = g.children.filter((c) => canAccess(user, c.href));
+            const selfOk = g.href ? canAccess(user, g.href) : kids.length > 0;
             if (!selfOk) return null;
             const Icon = g.icon;
-            const childActive = kids.some((c) => pathname.startsWith(c.href)) || (g.key === 'order' && pathname.startsWith('/cetakrekap'));
+            const childActive = kids.some((c) => aktif(c.href)) || (g.key === 'order' && pathname.startsWith('/cetakrekap'));
             const expanded = open[g.key] ?? childActive;
 
             if (!kids.length) {
@@ -144,9 +147,9 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
                 <div className={`nav-children ${expanded ? '' : 'nav-children--closed'}`}>
                   {kids.map((c) => {
                     const CIcon = c.icon;
-                    const n = c.countKey && counts && (!c.roles || c.roles.includes(user.role)) ? counts[c.countKey] : 0;
+                    const n = c.countKey && counts && (!c.izin || punya(user, c.izin)) ? counts[c.countKey] : 0;
                     return (
-                      <Link key={c.href} href={c.href} className={`nav-sub ${pathname.startsWith(c.href) ? 'nav-sub--active' : ''}`}>
+                      <Link key={c.href} href={c.href} className={`nav-sub ${aktif(c.href) ? 'nav-sub--active' : ''}`}>
                         <span className="flex items-center gap-2.5"><CIcon size={17} strokeWidth={2.1} /> {c.label}</span>
                         {n ? <span className="sidebar__count">{n}</span> : null}
                       </Link>
