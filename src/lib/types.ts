@@ -154,6 +154,9 @@ export type StagedOrder = {
   storeName: string | null;
   mpStatus: string | null;
   stokPos: string | null; // none = stoknya tidak dipotong POS
+  scannedAt: string | null; scannedBy: string | null;
+  diambilAt: string | null; diambilBy: string | null;
+  dibatalkanAt: string | null; dibatalkanBy: string | null; alasanBatal: string | null; batalKode: string | null; // Cancel dari Data All
   items: OrderItem[];
   batches: { batch: { id: number; kode: string; sumber: string } }[]; // terbaru dulu
 };
@@ -181,6 +184,7 @@ export type PaketScan = {
   batches: { kode: string; createdAt: string }[]; // terbaru dulu
   scannedAt: string | null; scannedBy: string | null;
   diambilAt: string | null; diambilBy: string | null; // Serah Terima Kurir
+  dibatalkanAt: string | null; dibatalkanBy: string | null; alasanBatal: string | null; // Cancel dari Data All
 };
 
 /** Di POS sudah dikirim, tapi tidak pernah di-scan. */
@@ -192,7 +196,8 @@ export const ALASAN_MAKS = 120;
 /** Status marketplace yang berarti sudah batal / retur; istilahnya berbeda tiap marketplace. Sama dengan isCancelledInMarketplace di POS. */
 export const batalDiMarketplace = (status: string | null | undefined) => /batal|cancel|retur|refund|\brts\b|failed|gagal/i.test(status ?? '');
 /** Paketnya tidak boleh dikirim: batal / RTS di POS, atau sudah batal di marketplace walaupun status POS-nya belum diubah. */
-export const janganKirim = (o: { posStatus: string; mpStatus?: string | null }) => ['cancelled', 'rts'].includes(o.posStatus) || batalDiMarketplace(o.mpStatus);
+export const janganKirim = (o: { posStatus: string; mpStatus?: string | null; dibatalkanAt?: string | Date | null }) =>
+  !!o.dibatalkanAt || ['cancelled', 'rts'].includes(o.posStatus) || batalDiMarketplace(o.mpStatus);
 
 /**
  * Isi kolom resi di POS. Pesanan yang tidak punya PDF resi diisi Order ID-nya sendiri (ORDER_ID) sampai resi aslinya ada.
@@ -223,6 +228,7 @@ export type StagedSummary = {
   waiting: number; matched: number; skipped: number; notPrinted: number; printed: number; reprinted: number;
   belum: number; sudah: number; belumResi: number; // tidak tergantung filter `proses`
   matchedBelumCetak: number;
+  wms?: { belumScan: number; sudahScan: number; diambil: number; dibatalkan: number }; // hanya dengan ?ringkasan=wms
 };
 
 export type Batch = {
@@ -257,3 +263,7 @@ export const labelSumber = (o: { source: string; marketplace?: string | null; st
   [o.marketplace || (SOURCE_LABEL[o.source] ?? o.source), o.storeName].filter(Boolean).join(' · ');
 export const MATCH_LABEL: Record<MatchStatus, string> = { WAITING_AWB: 'Waiting AWB', MATCHED: 'Matched', SKIPPED: 'Skipped' };
 export const PRINT_LABEL: Record<PrintStatus, string> = { NOT_PRINTED: 'Not Printed', PRINTED: 'Printed', REPRINTED: 'Reprinted' };
+
+/** Status paket di WMS (Data All): dari Scan Packing, Serah Terima Kurir, dan Cancel. Tidak membaca POS. */
+export const statusWms = (o: { scannedAt: string | Date | null; diambilAt: string | Date | null; dibatalkanAt: string | Date | null }) =>
+  o.dibatalkanAt ? 'Di-cancel' : o.diambilAt ? 'Diambil kurir' : o.scannedAt ? 'Sudah scan' : 'Belum scan';

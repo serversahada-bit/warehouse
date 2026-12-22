@@ -193,7 +193,7 @@ export async function simpanRetur(body: InputRetur, me: SessionUser) {
     data = { kunci: kunciManual(noResi), metode: 'MANUAL', noResi, tanggal: dateOnly(tanggal) };
   }
 
-  const langsung = CAN.approveRts(me.role);
+  const langsung = CAN.approveRts(me);
   return transaksi(async (tx) => {
     const r = await tx.returRts.create({
       data: {
@@ -239,7 +239,7 @@ export async function approveRetur(id: number, body: { items?: unknown; catatan?
 export async function hapusRetur(id: number, me: SessionUser) {
   const r = await prisma.returRts.findUnique({ where: { id } });
   if (!r) throw new HttpError(404, 'Data retur tidak ditemukan.');
-  if (!CAN.approveRts(me.role) && r.createdById !== me.id) throw new HttpError(403, 'Anda hanya bisa menghapus retur yang Anda input sendiri.');
+  if (!CAN.approveRts(me) && r.createdById !== me.id) throw new HttpError(403, 'Anda hanya bisa menghapus retur yang Anda input sendiri.');
   const { count } = await prisma.returRts.deleteMany({ where: { id, status: 'PENDING' } });
   if (!count) throw new HttpError(409, `Retur ${r.kode} sudah disetujui, tidak bisa dihapus.`);
   return r.kode;

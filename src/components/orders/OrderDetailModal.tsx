@@ -55,6 +55,12 @@ export default function OrderDetailModal({ id, onClose }: { id: number | null; o
           </div>
 
           {d.matchNote && <p className="m-0 text-xs text-[var(--text-soft)]">{d.matchNote}</p>}
+          {d.dibatalkanAt && (
+            <p className="m-0 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm font-bold text-red-800" role="alert">
+              DI-CANCEL di Data All oleh {d.dibatalkanBy}, {tglJam(d.dibatalkanAt)}: {d.alasanBatal}. Jangan dikirim.
+              <span className="block text-xs font-normal">{d.batalKode ? `Stoknya sudah dikembalikan (${d.batalKode}).` : 'Stok tidak berubah.'} Status di POS tidak diubah WMS.</span>
+            </p>
+          )}
 
           <table className="data-table border border-[var(--border)]">
             <thead><tr><th className="!text-center" style={{ width: 70 }}>Qty</th><th>Produk</th></tr></thead>

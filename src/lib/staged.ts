@@ -19,6 +19,7 @@ export type StagedFilter = {
   printStatus?: string | null;
   proses?: string | null; // 'BELUM' / 'SUDAH' = resinya matched atau label internalnya sudah dibuat
   denganDiambil?: boolean; // SUDAH biasanya tanpa paket yang sudah diambil kurir (Serah Terima Kurir), supaya daftarnya tidak menumpuk
+  wms?: string | null; // Data All: BELUM_SCAN / SUDAH_SCAN / DIAMBIL / DIBATALKAN
   gudang?: number[] | null; // warehouses.id POS
   ids?: number[] | null;
 };
@@ -34,6 +35,8 @@ export function filterFromParams(sp: URLSearchParams): StagedFilter {
     matchStatus: sp.get('matchStatus'),
     printStatus: sp.get('printStatus'),
     proses: sp.get('proses'),
+    denganDiambil: ['1', 'true'].includes(sp.get('denganDiambil') ?? ''),
+    wms: sp.get('wms'),
     gudang: sp.get('gudang')?.split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0),
   };
 }
@@ -64,6 +67,10 @@ export function stagedWhere(f: StagedFilter): Prisma.StagedOrderWhereInput {
     if (!f.denganDiambil && !f.q?.trim()) w.diambilAt = null; // tetap ketemu kalau dicari
   }
   if (f.proses === 'BELUM') w.AND = { matchStatus: { not: 'MATCHED' }, labelCount: 0 };
+  if (f.wms === 'BELUM_SCAN') Object.assign(w, { scannedAt: null, dibatalkanAt: null });
+  if (f.wms === 'SUDAH_SCAN') Object.assign(w, { scannedAt: { not: null }, diambilAt: null });
+  if (f.wms === 'DIAMBIL') w.diambilAt = { not: null };
+  if (f.wms === 'DIBATALKAN') w.dibatalkanAt = { not: null };
   return w;
 }
 

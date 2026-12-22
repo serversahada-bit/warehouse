@@ -1,13 +1,12 @@
 import { fail, handle, ok, requireUser } from '@/lib/auth';
 import { generateOrders } from '@/lib/generate';
 import { listWarehouses } from '@/lib/pos';
-import { ROLES } from '@/lib/access';
 import { isJenis } from '@/lib/types';
 
 // Generate Order: ambil / segarkan pesanan POS "ready_to_ship" ke Data Rekap.
 // Body { warehouseIds, jenis } = gudang POS yang dicentang (tanpa itu: gudang utama WMS) dan SOSCOM / MARKETPLACE (tanpa itu: keduanya).
 export const POST = handle(async (req: Request) => {
-  await requireUser(ROLES.RESI_WH);
+  await requireUser('generate');
   const body = (await req.json().catch(() => null)) as { warehouseIds?: unknown; jenis?: unknown } | null;
   let ids: number[] | undefined;
   if (body?.warehouseIds !== undefined) {

@@ -178,7 +178,7 @@ export default function UploadResiModal({ open, target, marketplace, waitingCoun
               <button type="button" className="btn btn--primary btn--sm" onClick={() => (label ? simpanBlob(label.blob, label.nama) : buatLabel(matchedIds))} disabled={merging}>
                 <FileDown size={14} /> {merging ? 'Membuat label...' : label ? `Download 1 PDF Gabungan (${label.jumlah} resi)` : 'Buat PDF Gabungan'}
               </button>
-              {CAN.operateBatch(user.role) && (
+              {CAN.operateBatch(user) && (
                 <button type="button" className="btn btn--blue btn--sm" onClick={() => printResi(matchedIds, onDone)}>
                   <Printer size={14} /> Print Resi ({matchedIds.length})
                 </button>

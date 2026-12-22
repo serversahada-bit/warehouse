@@ -1,14 +1,33 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { Menu } from 'lucide-react';
 import Sidebar from './Sidebar';
 import { UserProvider } from './UserContext';
 import { ROLE_LABEL } from '@/lib/access';
 import type { SessionUser } from '@/lib/session';
 
-export default function AppShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
+export default function AppShell({ user: awal, children }: { user: SessionUser; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [user, setUser] = useState(awal);
+  const pathname = usePathname();
+
+  // Izin bisa diubah Super Admin kapan saja: menu & tombol ikut berubah saat pindah halaman, tanpa login ulang
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j: { ok: boolean; data?: SessionUser }) => {
+        if (!alive || !j.ok || !j.data) return;
+        const u = j.data;
+        setUser((lama) => (lama.role === u.role && lama.name === u.name && lama.izin.join() === u.izin.join() ? lama : u));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [pathname]);
 
   return (
     <UserProvider user={user}>

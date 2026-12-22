@@ -32,7 +32,7 @@ function Rincian({ b }: { b: AngkaOpname }) {
 
 export default function StockOpnamePage() {
   const user = useUser();
-  const leader = CAN.approveOpname(user.role);
+  const leader = CAN.approveOpname(user);
   const drafKey = `gw_opname_${user.id}`;
   const [data, setData] = useState<Data | null>(null);
   const [tab, setTab] = useState<'HITUNG' | 'RIWAYAT'>('HITUNG');
@@ -204,7 +204,7 @@ export default function StockOpnamePage() {
 
 function Riwayat({ rows, onChanged }: { rows: Opname[]; onChanged: () => Promise<void> }) {
   const user = useUser();
-  const leader = CAN.approveOpname(user.role);
+  const leader = CAN.approveOpname(user);
   const [buka, setBuka] = useState<Set<number>>(new Set());
   const [tolak, setTolak] = useState<Opname | null>(null);
   const [alasan, setAlasan] = useState('');

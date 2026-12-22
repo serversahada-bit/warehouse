@@ -1,12 +1,11 @@
 import { fail, handle, ok, requireUser } from '@/lib/auth';
-import { ROLES } from '@/lib/access';
 import { dateOnly, todayInput } from '@/lib/format';
 import { daftarSerahTerima, tandaiDiambil } from '@/lib/serahTerima';
 import { lupaScan } from '@/lib/stok';
 
 // ?tanggal=YYYY-MM-DD (tanggal diambil, WIB) &gudang=1,3 (default semua)
 export const GET = handle(async (req: Request) => {
-  await requireUser(ROLES.SCAN);
+  await requireUser('serahterima');
   const sp = new URL(req.url).searchParams;
   const tanggal = sp.get('tanggal') || todayInput();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal) || Number.isNaN(dateOnly(tanggal).getTime())) return fail('Tanggal tidak valid.');
@@ -17,7 +16,7 @@ export const GET = handle(async (req: Request) => {
 
 // { ids: [...] } -> Diambil Kurir. Status POS tidak berubah.
 export const POST = handle(async (req: Request) => {
-  const me = await requireUser(ROLES.SCAN);
+  const me = await requireUser('serahterima');
   const r = await tandaiDiambil(((await req.json()) as { ids?: unknown }).ids, me.username);
   const catatan = r.jangan.length ? ` ${r.jangan.length} paket TIDAK ditandai karena batal / RTS di POS: ${r.jangan.slice(0, 5).join(', ')}${r.jangan.length > 5 ? ', …' : ''}.`
     : r.dilewati ? ` ${r.dilewati} paket dilewati karena sudah ditandai orang lain atau scan-nya dibatalkan.` : '';

@@ -30,16 +30,22 @@ Tema, logo, dan favicon sama dengan POS. Stack: Next.js 16.2 · React 19 · Pris
 | `WMS_SYNC_KEY` | kunci bersama untuk tombol Download Resi di POS |
 | `AUTO_GENERATE_MINUTES` | Generate Order otomatis tiap N menit (0 = mati) |
 
-### Akun awal (password `admin123`, ganti di menu Profil)
+### Akun & hak akses
 
-| Username | Peran | Akses |
-|---|---|---|
-| danu | Leader Warehouse | approval request, retur & selisih opname, Pesanan Batal, scan retur, Serah Terima Kurir, Generate Order, Batch History, Data All, export/download/cetak resi, Scan Packing, user |
-| erma | Admin OPS (requester) | Inbound/Outbound Request + riwayat pengajuan miliknya |
-| intan | Operator Resi | Generate Order, Data Rekap, upload & matching resi, upload ulang, lewati |
-| *(dibuat Leader)* | Packer | Scan Packing, Serah Terima Kurir, Stock Opname (mengisi hitungan), scan retur di Inbound RTS (perlu approval Leader), Profil; buat satu akun per orang di Management User |
+**Super Admin** dibuat sekali lewat Terminal (password tidak ditulis di kode, minimal 8 karakter):
 
-Hak akses diatur per peran di `src/lib/access.ts` dan divalidasi ulang di setiap API (bukan berdasarkan nama user).
+```bash
+SUPERADMIN_PASSWORD='password-anda' npm run db:superadmin   # opsional: SUPERADMIN_USERNAME (default superadmin), SUPERADMIN_NAME
+```
+
+Akun lain (`npm run db:seed`: danu, erma, intan dengan password `admin123`, ganti di menu Profil) dan akun baru dibuat Super Admin di **Management User**.
+
+- **Super Admin**: semua menu & aksi. Hanya Super Admin yang bisa membuka Management User; harus selalu ada minimal satu yang aktif, dan akun sendiri tidak bisa dinonaktifkan / diturunkan.
+- Role lain (Leader Warehouse, Admin OPS, Operator Resi, Packer) hanya **label jabatan**. Aksesnya dicentang per user: **menu** yang muncul dan **aksi khusus** (buat / approve request, kelola produk, input / approve retur, Generate Order, upload & matching resi, export / download / cetak resi, Cancel pesanan di Data All, batalkan scan & Diambil Kurir, approve selisih opname). Daftarnya di `src/lib/access.ts` (`MENU`, `AKSI`), disimpan di `User.izin` (JSON).
+- User yang belum pernah diatur memakai izin **bawaan role** (`BAWAAN`), sama dengan akses sebelum izin per user ada. Data All Old bawaannya hanya untuk Super Admin. User baru: centangan awal ikut role yang dipilih.
+- Tanpa izin Approve request: hanya melihat & menghapus request sendiri. Request buatan sendiri tidak bisa di-approve sendiri (kecuali Super Admin). Retur / opname dari user tanpa izin Approve menunggu approval.
+- Setiap perubahan akun (role, izin, aktif, password) tercatat di `UserLog` dan tampil di form Edit User.
+- API membaca izin dari database setiap kali dipanggil, jadi perubahan langsung berlaku; menu ikut berubah saat user pindah halaman (cookie sesinya diperbarui otomatis). Halaman pertama setelah login = menu pertama yang dicentang.
 
 ## Alur
 
@@ -89,7 +95,9 @@ sehingga dicocokkan lewat nama hadiah. Hadiah tampil berlabel HADIAH dan dihitun
 3. Resi matched → file per halaman disimpan dan ditautkan ke pesanan. Tidak ada yang ditulis ke POS.
    Status WMS selalu mengikuti POS: lewat Generate Order (tombol & otomatis), dan notifikasi POS (`/api/integration/pos-status`, kunci `WMS_SYNC_KEY`) kalau POS-nya mengirim. Kalau di POS dikembalikan ke **processing**, resi dilepas **di WMS saja** (kembali Waiting AWB dan keluar dari daftar sampai Ready To Ship lagi; data POS tidak disentuh, file lama tetap di histori).
    Isi pesanan ikut disegarkan dari POS selama paketnya belum di-scan packing.
-4. Leader: **Batch History** & **Data All** (data sumber sama) → Export Excel, Download Resi (ZIP: hanya resi valid + RINGKASAN.txt), Print Resi, Cetak Rekap Data. Batch History punya centang gudang (disimpan per user): jumlah, Export, Download PDF Gabungan (resi + SKU & qty), ZIP, dan Print hanya untuk gudang yang dicentang, dipakai untuk menyerahkan resi ke tim gudang lain.
+4. **Batch History** & **Data All Old** (data sumber sama) → Export Excel, Download Resi (ZIP: hanya resi valid + RINGKASAN.txt), Print Resi, Cetak Rekap Data. Batch History punya centang gudang (disimpan per user): jumlah, Export, Download PDF Gabungan (resi + SKU & qty), ZIP, dan Print hanya untuk gudang yang dicentang, dipakai untuk menyerahkan resi ke tim gudang lain.
+   **Data All** (`/dataall`): hanya pesanan yang sudah diproses (resi matched atau label internal dibuat), tanpa status POS. Statusnya dari WMS: Belum scan, Sudah scan, Diambil kurir, Di-cancel. Export Excel & **Export Data Stok** (total Qty per SKU, hadiah terpisah, tanpa yang di-cancel) mengikuti pilihan / filter.
+   **Cancel** (izin Cancel pesanan, alasan wajib; `cancelPesanan` di `src/lib/batal.ts`): hanya di WMS, status POS tidak diubah. Scan-nya dibatalkan, Scan Packing menolaknya (JANGAN DIKIRIM), tidak bisa ditandai Diambil Kurir, dan tidak bisa untuk paket yang sudah dibawa kurir. Stok pesanan Soscom gudang ini dikembalikan seperti Pesanan Batal (kode BTL, jadi tidak muncul lagi di Pesanan Batal kalau nanti dibatalkan di POS); pesanan marketplace dan gudang lain stoknya tidak berubah. **Batalkan Cancel** memotong stoknya lagi.
    **Batch** = satu klik Upload Resi (kode `R…`, semua file dalam satu klik) atau satu klik Generate Label (kode `L…`), berisi pesanan yang berhasil diproses (`src/lib/batch.ts`, tabel `BatchOrder`). Nomor urutnya satu deret per hari untuk kedua jenis (`R261215-001`, `L261215-002`, `R261215-003`). Upload tanpa resi matched tidak membuat batch. Generate Order tidak membuat batch; batch lamanya (`B…`) tetap di database tapi tidak ditampilkan. Batch History bisa disaring per tanggal batch (WIB).
    Pesanan yang sudah punya resi ditolak di Upload Resi; koreksi lewat **Upload Ulang Resi** di menu pesanan (jadi batch baru). Pesanan berlabel internal tetap boleh menerima resi asli.
 5. Cetak: Not Printed → Printed (First Print) → Reprinted (konfirmasi + username/waktu cetak sebelumnya). Histori tidak ditimpa; klik ganda tidak mencatat dua kali.
@@ -97,7 +105,7 @@ sehingga dicocokkan lewat nama hadiah. Hadiah tampil berlabel HADIAH dan dihitun
 6. **Scan Packing** (`/scanpacking`, peran Packer & Leader; `src/lib/scan.ts`, `/api/scan`): daftar paket dari batch (`R…` dan `L…`) pada tanggal terpilih, dibagi Belum scan / Sudah scan. Alat scan USB/Bluetooth dipakai sebagai keyboard (kode + Enter). Barcode dicocokkan dengan nomor resi, lalu Order ID. Hanya untuk paket yang dikemas di sini (`gudangDiSini`: `POS_WAREHOUSE_ID` dan sub-gudang yang namanya diawali nama gudang itu + " - ", mis. HERBIYON MADIUN - ENDORSE); gudang lain berhenti di Batch History. Paket yang di-scan lagi tidak dihitung dua kali; tombol **Perbarui** mengganti waktu scan dan nama packer-nya (bukan untuk paket yang sudah diambil kurir) dan wajib diberi alasan; data sebelumnya dan alasannya tersimpan di `ScanEvent` (`PERBARUI`). Pesanan yang sudah batal / retur di marketplace juga ditolak walaupun status POS-nya belum diubah.
    Dicatat per pesanan (`StagedOrder.scannedAt`, `scannedBy`), jadi pesanan di beberapa batch cukup di-scan sekali. Scan kedua hanya memberi peringatan. Pesanan cancelled / RTS (dicek langsung ke POS) dan resi yang sudah diganti ditolak. Status POS tidak berubah.
    Scan kembali ke Belum scan kalau dibatalkan Leader, nomor resinya diganti lewat Upload Ulang, atau resinya dilepas karena pesanan kembali ke processing. Riwayatnya di tabel `ScanEvent` (terlihat di Detail pesanan).
-7. **Serah Terima Kurir** (`/serahterima`, peran Packer & Leader; `src/lib/serahTerima.ts`, `/api/serahterima`): paket yang sudah di-scan dan menunggu kurir, dikelompokkan per ekspedisi. Paket dicentang lalu **Tandai Diambil Kurir** (`StagedOrder.diambilAt`, `diambilBy`). Hanya dicatat di WMS; status POS tidak berubah. Gudangnya sama dengan Scan Packing.
+7. **Serah Terima Kurir** (`/serahterima`, angka di menunya = paket yang Menunggu Kurir; `src/lib/serahTerima.ts`, `/api/serahterima`): paket yang sudah di-scan dan menunggu kurir, dikelompokkan per ekspedisi. Paket dicentang lalu **Tandai Diambil Kurir** (`StagedOrder.diambilAt`, `diambilBy`). Hanya dicatat di WMS; status POS tidak berubah. Gudangnya sama dengan Scan Packing.
    Pesanan yang dibatalkan setelah di-scan tampil merah dan tidak bisa ditandai. Hanya Leader yang bisa membatalkan tanda. Paket yang sudah diambil hilang dari Sudah diproses di Generate Order (tetap ketemu lewat pencarian) dan resinya tidak bisa diganti.
 
 ## Sisi POS (branch git `wms-integration` di `D:\Coding\Oktober\pos`)

@@ -1,6 +1,6 @@
 import prisma from '@/lib/db';
 import { fail, handle, ok, requireUser } from '@/lib/auth';
-import { ROLES } from '@/lib/access';
+import { AKSES } from '@/lib/access';
 import { SUMBER_BATCH } from '@/lib/batch';
 import { WIB_MS, dateOnly } from '@/lib/format';
 import { listWarehouses } from '@/lib/pos';
@@ -12,7 +12,7 @@ import { MARKETPLACE, type Jenis } from '@/lib/types';
 // ?tanggal=YYYY-MM-DD -> hanya batch yang dibuat pada tanggal itu (WIB).
 // ?gudang=1,3 -> hanya batch yang berisi pesanan gudang itu, dan hanya pesanan itu yang dihitung.
 export const GET = handle(async (req: Request) => {
-  await requireUser(ROLES.WH);
+  await requireUser(AKSES.BATCH);
   const sp = new URL(req.url).searchParams;
   const tanggal = sp.get('tanggal');
   const gudang = filterFromParams(sp).gudang ?? [];

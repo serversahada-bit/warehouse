@@ -2,17 +2,17 @@ import prisma from '@/lib/db';
 import { fail, handle, HttpError, ok, requireUser } from '@/lib/auth';
 import { dateOnly } from '@/lib/format';
 import { applyPosStock, assertBolehInbound, getStockItem, isItemType } from '@/lib/pos';
-import { ROLES } from '@/lib/access';
+import { AKSES, CAN, isSuperAdmin } from '@/lib/access';
 
 type Ctx = { params: Promise<{ id: string }> };
 
-// Approval oleh Leader Warehouse:
+// Approval oleh user dengan izin Approve request (request buatan sendiri tidak bisa, kecuali Super Admin):
 //   APPROVE qty == qty request -> APPROVED ; 0 < qty < request -> PARTIALLY_APPROVED (request ditutup)
 //   REJECT -> REJECTED, stok tetap, alasan wajib
 // Update status (hanya dari PENDING) + perubahan stok POS + movement berjalan dalam satu transaksi,
 // jadi klik ganda / retry tidak bisa mengubah stok dua kali.
 export const PATCH = handle(async (req: Request, ctx: Ctx) => {
-  const me = await requireUser(ROLES.WH);
+  const me = await requireUser('request.approve');
   const id = Number((await ctx.params).id);
   const body = (await req.json()) as { action?: string; qty?: number; tanggal?: string; catatan?: string; alasan?: string };
   const action = body.action === 'REJECT' ? 'REJECT' : body.action === 'APPROVE' ? 'APPROVE' : null;
@@ -23,6 +23,7 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
     const r = await tx.stockRequest.findUnique({ where: { id } });
     if (!r) throw new HttpError(404, 'Request tidak ditemukan.');
     if (r.status !== 'PENDING') throw new HttpError(409, `Request ${r.kode} sudah diproses (${r.status}).`);
+    if (r.requestedById === me.id && !isSuperAdmin(me)) throw new HttpError(403, `Request ${r.kode} Anda buat sendiri, jadi harus di-approve orang lain.`);
 
     let qty: number | null = null;
     let status: 'APPROVED' | 'PARTIALLY_APPROVED' | 'REJECTED' = 'REJECTED';
@@ -73,12 +74,12 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
 
 // Hapus request PENDING (Leader Warehouse, atau requester pemiliknya)
 export const DELETE = handle(async (_req: Request, ctx: Ctx) => {
-  const me = await requireUser(ROLES.STOCK);
+  const me = await requireUser(AKSES.REQUEST);
   const id = Number((await ctx.params).id);
   const r = await prisma.stockRequest.findUnique({ where: { id } });
   if (!r) return fail('Request tidak ditemukan.', 404);
   if (r.status !== 'PENDING') return fail('Hanya request PENDING yang bisa dihapus.');
-  if (me.role !== 'ADMIN_WH' && r.requestedById !== me.id) return fail('Anda hanya bisa menghapus request milik sendiri.', 403);
+  if (!CAN.approveStock(me) && r.requestedById !== me.id) return fail('Anda hanya bisa menghapus request milik sendiri.', 403);
   const del = await prisma.stockRequest.deleteMany({ where: { id, status: 'PENDING' } });
   if (!del.count) return fail('Request sudah diproses, tidak bisa dihapus.', 409);
   return ok(null, `Request ${r.kode} dihapus.`);

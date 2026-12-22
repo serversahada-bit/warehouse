@@ -46,7 +46,7 @@ export default function HadiahPage() {
     api<{ warehouse: { name: string } }>('/api/config').then((r) => setGudang(r.data.warehouse.name)).catch(() => {});
   }, []);
 
-  const isOps = CAN.requestStock(user.role);
+  const isOps = CAN.requestStock(user);
 
   const menuFor = (g: Gift): KebabItem[] => {
     const items: KebabItem[] = [

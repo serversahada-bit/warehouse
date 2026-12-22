@@ -4,12 +4,11 @@ import { fail, handle, requireUser } from '@/lib/auth';
 import { attachment, loadFile } from '@/lib/storage';
 import { batchInclude, stagedWhere, type StagedFilter } from '@/lib/staged';
 import { kodeBatch } from '@/lib/types';
-import { ROLES } from '@/lib/access';
 
 // Download Resi massal (ZIP): hanya resi valid + ringkasan pesanan yang belum punya resi.
 // Tidak mengubah status cetak.
 export const POST = handle(async (req: Request) => {
-  await requireUser(ROLES.WH);
+  await requireUser('batch.operasi');
   const body = (await req.json()) as { ids?: number[]; filter?: StagedFilter; batchId?: number };
   const where = stagedWhere({ ...(body.filter ?? {}), ids: body.ids?.map(Number), batchId: body.batchId ?? body.filter?.batchId });
   const orders = await prisma.stagedOrder.findMany({

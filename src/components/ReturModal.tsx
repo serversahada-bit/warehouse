@@ -51,7 +51,7 @@ export function ReturModal({ order, retur, onClose, onDone }: { order?: PesananR
     }
   };
 
-  const langsung = CAN.approveRts(user.role);
+  const langsung = CAN.approveRts(user);
   return (
     <Modal
       open
@@ -165,7 +165,7 @@ export function ReturManualModal({ resiAwal, options, onClose, onDone }: { resiA
         <PlusCircle size={15} /> Tambah barang
       </button>
       <Field label="Keterangan (opsional) :"><input className="form-input" maxLength={500} value={ket} onChange={(e) => setKet(e.target.value)} /></Field>
-      <p className="m-0 text-xs text-[var(--text-muted)]">{CAN.approveRts(user.role) ? 'Stok langsung bertambah. Tidak bisa dibatalkan dari sini.' : 'Tersimpan sebagai PENDING. Stok bertambah setelah Leader approve.'}</p>
+      <p className="m-0 text-xs text-[var(--text-muted)]">{CAN.approveRts(user) ? 'Stok langsung bertambah. Tidak bisa dibatalkan dari sini.' : 'Tersimpan sebagai PENDING. Stok bertambah setelah Leader approve.'}</p>
     </Modal>
   );
 }

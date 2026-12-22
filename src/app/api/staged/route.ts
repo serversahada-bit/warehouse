@@ -2,11 +2,11 @@ import prisma from '@/lib/db';
 import { handle, ok, requireUser } from '@/lib/auth';
 import { filterFromParams, serialize, stagedInclude, stagedWhere } from '@/lib/staged';
 import { listWarehouses } from '@/lib/pos';
-import { ROLES } from '@/lib/access';
+import { AKSES } from '@/lib/access';
 
-// Data Rekap / Data All: daftar pesanan staging dengan filter + ringkasan status
+// Data Rekap / Data All: daftar pesanan staging dengan filter + ringkasan status. ?ringkasan=wms juga menghitung status Scan / Cancel (Data All).
 export const GET = handle(async (req: Request) => {
-  await requireUser(ROLES.RESI_WH);
+  await requireUser(AKSES.PESANAN);
   const sp = new URL(req.url).searchParams;
   const filter = filterFromParams(sp);
   const where = stagedWhere(filter);
@@ -26,6 +26,11 @@ export const GET = handle(async (req: Request) => {
     prisma.stagedOrder.count({ where: { AND: [where, { matchStatus: 'MATCHED', printStatus: 'NOT_PRINTED' }] } }),
     listWarehouses(),
   ]);
+  const tanpaWms = stagedWhere({ ...filter, wms: null });
+  const hitung = (wms: string) => prisma.stagedOrder.count({ where: { AND: [tanpaWms, stagedWhere({ wms })] } });
+  const wms = sp.get('ringkasan') === 'wms'
+    ? await Promise.all(['BELUM_SCAN', 'SUDAH_SCAN', 'DIAMBIL', 'DIBATALKAN'].map(hitung)).then(([belumScan, sudahScan, diambil, dibatalkan]) => ({ belumScan, sudahScan, diambil, dibatalkan }))
+    : undefined;
   const namaGudang = new Map(warehouses.map((w) => [w.id, w.name]));
 
   const c = (arr: { _count: { _all: number } }[], k: string, key: 'matchStatus' | 'printStatus') =>
@@ -47,6 +52,7 @@ export const GET = handle(async (req: Request) => {
       sudah,
       belumResi,
       matchedBelumCetak,
+      wms,
     },
   });
 });

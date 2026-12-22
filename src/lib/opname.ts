@@ -144,7 +144,7 @@ export async function simpanOpname(items: unknown, me: SessionUser) {
       };
     });
     const selisih = baris.some(beda);
-    const langsung = !selisih || CAN.approveOpname(me.role);
+    const langsung = !selisih || CAN.approveOpname(me);
     const kode = await nextNomorHarian('OPN', (awal) => tx.stockOpname.findMany({ where: { kode: { startsWith: awal } }, select: { kode: true } }));
     const o = await tx.stockOpname.create({
       data: {
@@ -181,7 +181,7 @@ export async function putuskanOpname(id: number, action: unknown, alasan: string
 export async function hapusOpname(id: number, me: SessionUser) {
   const o = await prisma.stockOpname.findUnique({ where: { id } });
   if (!o) throw new HttpError(404, 'Opname tidak ditemukan.');
-  if (!CAN.approveOpname(me.role) && o.createdById !== me.id) throw new HttpError(403, 'Anda hanya bisa menghapus opname yang Anda isi sendiri.');
+  if (!CAN.approveOpname(me) && o.createdById !== me.id) throw new HttpError(403, 'Anda hanya bisa menghapus opname yang Anda isi sendiri.');
   const { count } = await prisma.stockOpname.deleteMany({ where: { id, status: 'PENDING' } });
   if (!count) throw new HttpError(409, `Opname ${o.kode} sudah diproses, tidak bisa dihapus.`);
   return o.kode;

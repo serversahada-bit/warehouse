@@ -4,14 +4,14 @@ import { stampWib } from '@/lib/format';
 import { mergeResiPdf } from '@/lib/print';
 import { stagedWhere, type StagedFilter } from '@/lib/staged';
 import { attachment } from '@/lib/storage';
-import { ROLES } from '@/lib/access';
+import { AKSES } from '@/lib/access';
 
 const MAX_RESI = 1000;
 
 // SATU PDF gabungan label resi matched (resi + daftar produk & jumlah), urut nomor resi, dari pilihan (ids) atau filter halaman.
 // Sama seperti Download Resi: tidak mengubah status cetak.
 export const POST = handle(async (req: Request) => {
-  await requireUser(ROLES.RESI_WH);
+  await requireUser(AKSES.PESANAN);
   const body = (await req.json()) as { ids?: number[]; filter?: StagedFilter };
   const ids = body.ids ? [...new Set(body.ids.map(Number).filter(Boolean))] : null;
   if (ids ? !ids.length : !body.filter) return fail('Tidak ada pesanan yang dipilih.');

@@ -56,7 +56,7 @@ const tabDari = (o: PaketScan): Tab => (o.scannedAt ? 'SUDAH' : janganKirim(o) ?
 
 export default function ScanPackingPage() {
   const user = useUser();
-  const bolehBatal = CAN.cancelScan(user.role);
+  const bolehBatal = CAN.cancelScan(user);
   const storageKey = `gw_scan_gudang_${user.id}`;
   const [dipilihTanggal, setDipilihTanggal] = useState<string | null>(null); // null = selalu hari ini, juga kalau halaman dibiarkan terbuka lewat tengah malam
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -268,7 +268,7 @@ export default function ScanPackingPage() {
                 <tbody>
                   {rows.map((o) => (
                     <tr key={o.id}>
-                      <td className="font-mono font-bold">{o.orderCode}{janganKirim(o) && <span className="block mt-1">{batalDiMarketplace(o.mpStatus) ? <span className="badge badge--rejected">{o.mpStatus}</span> : <PosStatusBadge status={o.posStatus} />}</span>}</td>
+                      <td className="font-mono font-bold">{o.orderCode}{janganKirim(o) && <span className="block mt-1">{o.dibatalkanAt ? <span className="badge badge--rejected" title={`${o.dibatalkanBy}: ${o.alasanBatal}`}>CANCEL WMS</span> : batalDiMarketplace(o.mpStatus) ? <span className="badge badge--rejected">{o.mpStatus}</span> : <PosStatusBadge status={o.posStatus} />}</span>}</td>
                       <td className="font-mono text-xs">{o.awbNumber ?? <span className="font-sans text-amber-700">Label internal</span>}</td>
                       <td className="wrap">{o.customerName}</td>
                       <td className="wrap text-xs">{o.items.map(itemRingkas).join(', ')}</td>

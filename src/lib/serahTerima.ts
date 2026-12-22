@@ -32,12 +32,24 @@ export async function daftarSerahTerima(tanggal: string, gudangIds: number[]) {
   };
 }
 
+/** Angka di menu Serah Terima Kurir: paket di daftar Menunggu Kurir (sudah di-scan, belum diambil), semua gudang yang dikemas di sini. */
+export async function jumlahMenungguKurir(): Promise<number> {
+  const warehouses = await gudangDiSini();
+  const tunggu = await prisma.stagedOrder.findMany({
+    where: { scannedAt: { not: null }, diambilAt: null, warehouseId: { in: warehouses.map((w) => w.id) } },
+    select: { source: true, posOrderId: true, posStatus: true },
+  });
+  if (!tunggu.length) return 0;
+  const status = await posStatusOf(tunggu);
+  return tunggu.filter((o) => !LEWAT.includes(status.get(kunci(o))?.posStatus ?? o.posStatus)).length;
+}
+
 export async function tandaiDiambil(ids: unknown, username: string) {
   const daftar = Array.isArray(ids) ? [...new Set(ids.map(Number))] : [];
   if (!daftar.length || daftar.length > 2000 || daftar.some((n) => !Number.isInteger(n) || n <= 0)) throw new HttpError(400, 'Pilih paketnya dulu.');
   const orders = await prisma.stagedOrder.findMany({
     where: { id: { in: daftar }, scannedAt: { not: null }, diambilAt: null },
-    select: { id: true, source: true, posOrderId: true, orderCode: true, posStatus: true, mpStatus: true },
+    select: { id: true, source: true, posOrderId: true, orderCode: true, posStatus: true, mpStatus: true, dibatalkanAt: true },
   });
   const status = await posStatusOf(orders);
   const jangan = orders.filter((o) => janganKirim({ ...o, ...status.get(kunci(o)) }));
@@ -45,7 +57,7 @@ export async function tandaiDiambil(ids: unknown, username: string) {
 
   const waktu = new Date();
   const jumlah = !boleh.length ? 0 : await prisma.$transaction(async (tx) => {
-    const { count } = await tx.stagedOrder.updateMany({ where: { id: { in: boleh }, scannedAt: { not: null }, diambilAt: null }, data: { diambilAt: waktu, diambilBy: username } });
+    const { count } = await tx.stagedOrder.updateMany({ where: { id: { in: boleh }, scannedAt: { not: null }, diambilAt: null, dibatalkanAt: null }, data: { diambilAt: waktu, diambilBy: username } });
     const kena = await tx.stagedOrder.findMany({ where: { id: { in: boleh }, diambilAt: waktu, diambilBy: username }, select: { id: true } });
     await tx.scanEvent.createMany({ data: kena.map((o) => ({ stagedOrderId: o.id, aksi: 'AMBIL', username })) });
     return count;
