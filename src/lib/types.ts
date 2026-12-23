@@ -237,7 +237,11 @@ export type Batch = {
   sebagian: boolean; // batch ini juga berisi pesanan gudang lain yang tidak dicentang
   gudang: { nama: string; jumlah: number }[];
   jenis: Jenis[];
+  lastPrintAt: string | null; lastPrintBy: string | null; // hanya dari tombol Print baris batch di Batch History
+  keterangan: string | null; keteranganAt: string | null; keteranganBy: string | null;
 };
+
+export const KETERANGAN_BATCH_MAKS = 500;
 
 export const SUMBER_BATCH_LABEL: Record<Batch['sumber'], string> = { RESI: 'Upload Resi', LABEL: 'Label Generator' };
 /** Kode semua batch sebuah pesanan, "-" kalau belum pernah diproses. */

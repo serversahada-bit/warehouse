@@ -1,7 +1,8 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, FileArchive, FileDown, FileSpreadsheet, Download, Printer } from 'lucide-react';
+import Swal from 'sweetalert2';
+import { ChevronDown, ChevronRight, FileArchive, FileDown, FileSpreadsheet, Download, Pencil, Printer } from 'lucide-react';
 import { ActionBar, Loading, Empty, TabLabel } from '@/components/ui';
 import OrderTable from '@/components/orders/OrderTable';
 import OrderDetailModal from '@/components/orders/OrderDetailModal';
@@ -9,9 +10,11 @@ import BulkActions from '@/components/orders/BulkActions';
 import { printPdf, printResi } from '@/components/orders/printFlow';
 import { downloadResiGabungan } from '@/components/orders/resiGabungan';
 import { useUser } from '@/components/UserContext';
-import { api, alertErr, bacaPilihan, downloadFile, downloadPost } from '@/lib/client';
+import { api, alertErr, bacaPilihan, downloadFile, downloadPost, toastOk } from '@/lib/client';
 import { tgl, tglJam } from '@/lib/format';
-import { SUMBER_BATCH_LABEL, type Batch, type StagedOrder, type Warehouse } from '@/lib/types';
+import { KETERANGAN_BATCH_MAKS, SUMBER_BATCH_LABEL, type Batch, type StagedOrder, type Warehouse } from '@/lib/types';
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Semua pesanan satu batch di gudang yang dicentang (API membatasi 200 per halaman). */
 async function pesananBatch(batchId: number, gudang: number[]): Promise<StagedOrder[]> {
@@ -107,7 +110,7 @@ export default function BatchHistoryPage() {
     if (openId) void loadOrders(openId);
   };
 
-  /** Cetak semua label satu batch memakai PDF yang tersimpan. Tidak dicatat sebagai cetak resi. */
+  /** Cetak semua label satu batch memakai PDF yang tersimpan. Tidak dicatat sebagai cetak resi, hanya sebagai Last Print batch. */
   const printLabel = async (b: Batch) => {
     setMencetak(b.id);
     try {
@@ -116,6 +119,8 @@ export default function BatchHistoryPage() {
       const url = URL.createObjectURL(await res.blob());
       printPdf(url);
       setTimeout(() => URL.revokeObjectURL(url), 10 * 60000); // dialog cetak masih membaca PDF-nya selama terbuka
+      await api(`/api/batches/${b.id}`, { method: 'POST' });
+      loadBatches();
     } catch (err) {
       alertErr(err);
     } finally {
@@ -132,7 +137,24 @@ export default function BatchHistoryPage() {
 
   const printBatch = async (b: Batch) => {
     try {
-      await printResi((await pesananBatch(b.id, gudang)).map((o) => o.id), refresh);
+      await printResi((await pesananBatch(b.id, gudang)).map((o) => o.id), refresh, b.id);
+    } catch (err) {
+      alertErr(err);
+    }
+  };
+
+  const ubahKeterangan = async (b: Batch) => {
+    const r = await Swal.fire({
+      title: `Keterangan ${b.kode}`,
+      input: 'textarea', inputValue: b.keterangan ?? '', inputPlaceholder: 'Tulis keterangan batch ini (kosongkan untuk menghapus)',
+      inputAttributes: { maxlength: String(KETERANGAN_BATCH_MAKS) },
+      html: b.keteranganBy ? `<span style="font-size:12px">Terakhir diubah oleh <b>${esc(b.keteranganBy)}</b>, ${tglJam(b.keteranganAt)}</span>` : undefined,
+      showCancelButton: true, confirmButtonText: 'Simpan', cancelButtonText: 'Batal', confirmButtonColor: '#4c1d95', reverseButtons: true,
+    });
+    if (!r.isConfirmed || (r.value ?? '').trim() === (b.keterangan ?? '')) return;
+    try {
+      toastOk((await api(`/api/batches/${b.id}`, { method: 'PATCH', json: { keterangan: r.value ?? '' } })).message);
+      loadBatches();
     } catch (err) {
       alertErr(err);
     }
@@ -182,7 +204,7 @@ export default function BatchHistoryPage() {
             <thead>
               <tr>
                 <th></th><th>Batch ID</th><th>Tanggal Batch</th><th>Jenis</th><th>Gudang</th>
-                <th className="num">Pesanan</th><th className="num">Printed</th><th className="num">Unprinted</th><th>Aksi</th>
+                <th className="num">Pesanan</th><th className="num">Printed</th><th className="num">Unprinted</th><th>Last Print</th><th>Keterangan</th><th>Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -201,6 +223,20 @@ export default function BatchHistoryPage() {
                     <td className="num font-bold">{b.total}</td>
                     <td className="num text-blue-700 font-bold">{b.sumber === 'RESI' ? b.printed : '-'}</td>
                     <td className="num">{b.sumber === 'RESI' ? b.unprinted : '-'}</td>
+                    <td className="text-xs">
+                      {b.lastPrintAt ? <>{tglJam(b.lastPrintAt)}<span className="block text-[var(--text-muted)]">oleh {b.lastPrintBy ?? '-'}</span></> : <span className="text-[var(--text-muted)]">Belum pernah</span>}
+                    </td>
+                    <td className="text-xs" style={{ whiteSpace: 'normal', minWidth: 160, maxWidth: 260 }}>
+                      <button className="flex items-start gap-1.5 text-left cursor-pointer w-full" title="Ubah keterangan" onClick={() => ubahKeterangan(b)}>
+                        <Pencil size={13} className="mt-0.5 shrink-0 text-[#6d28d9]" />
+                        {b.keterangan ? (
+                          <span>
+                            <span className="whitespace-pre-line break-words">{b.keterangan}</span>
+                            <span className="block mt-0.5 text-[10px] text-[var(--text-muted)]">{b.keteranganBy}, {tglJam(b.keteranganAt)}</span>
+                          </span>
+                        ) : <span className="text-[var(--text-muted)]">Tambah</span>}
+                      </button>
+                    </td>
                     <td>
                       <div className="flex gap-1">
                         <button className="btn btn--secondary btn--sm" onClick={() => toggle(b)}>Detail</button>
@@ -215,7 +251,7 @@ export default function BatchHistoryPage() {
                   </tr>
                   {openId === b.id && (
                     <tr>
-                      <td colSpan={9} className="!bg-[#fbf9fe]" style={{ whiteSpace: 'normal' }}>
+                      <td colSpan={11}className="!bg-[#fbf9fe]" style={{ whiteSpace: 'normal' }}>
                         {!orders ? <Loading /> : (
                           <div className="py-2">
                             <BulkActions

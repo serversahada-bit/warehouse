@@ -691,14 +691,16 @@ export async function listWarehouses(): Promise<{ id: number; name: string }[]> 
 }
 
 /**
- * Gudang yang paketnya dikemas di sini: gudang utama dan sub-gudangnya ("HERBIYON MADIUN - ENDORSE"). Hanya ini yang lanjut ke
- * Scan Packing & Serah Terima Kurir; gudang lain berhenti di Batch History karena resinya diserahkan ke tim di sana.
+ * Gudang yang paketnya dikemas di sini: gudang utama dan semua gudang yang namanya diawali nama gudang utama
+ * ("HERBIYON MADIUN ENDORSE", "HERBIYON MADIUN - ENDORSE", ...). Hanya ini yang lanjut ke Scan Packing & Serah Terima Kurir;
+ * gudang lain berhenti di Batch History karena resinya diserahkan ke tim di sana.
  */
 export async function gudangDiSini(): Promise<{ id: number; name: string }[]> {
   const semua = await listWarehouses();
   const rapi = (v: string) => v.replace(/\s+/g, ' ').trim().toUpperCase();
   const utama = semua.find((w) => w.id === warehouseId());
-  return semua.filter((w) => w === utama || (utama && rapi(w.name).startsWith(`${rapi(utama.name)} - `)));
+  const awalan = utama ? rapi(utama.name) : '';
+  return semua.filter((w) => w === utama || (awalan && rapi(w.name).startsWith(awalan)));
 }
 
 /** Alamat lengkap tiap gudang POS (pengirim di label tanpa resi). */
