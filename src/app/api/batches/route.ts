@@ -37,6 +37,7 @@ export const GET = handle(async (req: Request) => {
       const jenis = new Set<Jenis>(orders.map((o) => (o.source === MARKETPLACE ? 'MARKETPLACE' : 'SOSCOM')));
       return {
         id: b.id, kode: b.kode, sumber: b.sumber, createdAt: b.createdAt, createdBy: b.createdBy?.username ?? '-',
+        lastPrintAt: b.lastPrintAt, lastPrintBy: b.lastPrintBy, keterangan: b.keterangan, keteranganAt: b.keteranganAt, keteranganBy: b.keteranganBy,
         total: orders.length, printed: orders.length - unprinted, unprinted, sebagian: orders.length < b.orders.length,
         gudang: [...per].map(([g, jumlah]) => ({ nama: g, jumlah })), jenis: [...jenis].sort().reverse(),
       };

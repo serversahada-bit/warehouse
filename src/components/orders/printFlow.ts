@@ -36,8 +36,9 @@ export function printPdf(url: string) {
  * 2. konfirmasi cetak ulang (username & waktu cetak sebelumnya)
  * 3. catat perintah cetak (idempotency key) -> First Print / Reprint
  * 4. buka dialog cetak
+ * `batchId` diisi hanya dari tombol Print baris batch di Batch History: dicatat sebagai Last Print batch itu.
  */
-export async function printResi(ids: number[], onDone?: () => void) {
+export async function printResi(ids: number[], onDone?: () => void, batchId?: number) {
   if (!ids.length) return;
   try {
     const check = (await api<Check>('/api/print', { method: 'POST', json: { mode: 'check', ids } })).data;
@@ -76,7 +77,7 @@ export async function printResi(ids: number[], onDone?: () => void) {
     const key = uuid();
     const commit = await api<{ jobId: number; count: number }>('/api/print', {
       method: 'POST',
-      json: { mode: 'commit', ids: check.valid.map((v) => v.id), key, confirmReprint: pernah.length > 0 },
+      json: { mode: 'commit', ids: check.valid.map((v) => v.id), key, confirmReprint: pernah.length > 0, ...(batchId ? { batchId } : {}) },
     });
     toastOk(commit.message);
     printPdf(`/api/print/${commit.data.jobId}`);

@@ -68,7 +68,7 @@ export async function mergeResiPdf(orderIds: number[]): Promise<{ pdf: PDFDocume
  * Catat perintah cetak + gabungkan PDF resi valid jadi satu file.
  * Idempoten: idemKey yang sama (retry / klik ganda / refresh) mengembalikan job yang sama tanpa event baru.
  */
-export async function commitPrint(ids: number[], idemKey: string, confirmReprint: boolean, user: { id: number; username: string }) {
+export async function commitPrint(ids: number[], idemKey: string, confirmReprint: boolean, user: { id: number; username: string }, batchId?: number) {
   if (!/^[\w-]{8,64}$/.test(idemKey)) throw new HttpError(400, 'Kunci cetak tidak valid.');
   const existing = await prisma.printJob.findUnique({ where: { idemKey } });
   if (existing) return { jobId: existing.id, count: existing.orderCount, reused: true };
@@ -106,6 +106,8 @@ export async function commitPrint(ids: number[], idemKey: string, confirmReprint
         },
       });
     }
+    // Dicetak dari tombol Print baris batch di Batch History -> Last Print batch itu
+    if (batchId) await tx.orderBatch.updateMany({ where: { id: batchId, sumber: 'RESI' }, data: { lastPrintAt: now, lastPrintBy: user.username } });
     return j;
   }).catch(async (e) => {
     if ((e as { code?: string }).code === 'P2002') {

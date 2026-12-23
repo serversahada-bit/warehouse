@@ -288,6 +288,11 @@ model OrderBatch {
   idemKey     String?  @unique @db.VarChar(64) // satu klik Upload Resi dengan banyak file = satu batch
   createdById Int?
   createdAt   DateTime @default(now())
+  lastPrintAt  DateTime? // cetak terakhir lewat tombol Print baris batch di Batch History (download tidak dihitung)
+  lastPrintBy  String?   @db.VarChar(50)
+  keterangan   String?   @db.VarChar(500) // catatan bebas di Batch History, hanya yang terakhir disimpan
+  keteranganAt DateTime?
+  keteranganBy String?   @db.VarChar(50)
 
   createdBy User?        @relation(fields: [createdById], references: [id])
   orders    BatchOrder[]
