@@ -2,28 +2,17 @@ import prisma from '@/lib/db';
 import { fail, handle, HttpError, ok, requireUser } from '@/lib/auth';
 import { kodeItem, nextStockKode } from '@/lib/kode';
 import { assertBolehInbound, getStockItem, isItemType } from '@/lib/pos';
-import { AKSES, CAN } from '@/lib/access';
-
-const STATUSES = ['PENDING', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED'] as const;
+import { AKSES } from '@/lib/access';
+import { whereRequest } from '@/lib/filterStok';
 
 // List Inbound / Outbound Request. Admin OPS (requester) hanya melihat pengajuan miliknya.
-// Filter barang: itemType (product | gift) + productId (id produk atau id hadiah).
+// Filternya di src/lib/filterStok.ts.
 export const GET = handle(async (req: Request) => {
   const me = await requireUser(AKSES.REQUEST);
   const sp = new URL(req.url).searchParams;
-  const tipe = sp.get('tipe') === 'OUTBOUND' ? 'OUTBOUND' : 'INBOUND';
-  const status = sp.get('status');
-  const productId = Number(sp.get('productId')) || undefined;
-  const itemType = sp.get('itemType');
 
   const rows = await prisma.stockRequest.findMany({
-    where: {
-      tipe,
-      ...(STATUSES.includes(status as (typeof STATUSES)[number]) ? { status: status as (typeof STATUSES)[number] } : {}),
-      ...(isItemType(itemType) ? { itemType } : {}),
-      ...(productId ? { productId } : {}),
-      ...(CAN.approveStock(me) ? {} : { requestedById: me.id }), // tanpa izin Approve: hanya pengajuan sendiri
-    },
+    where: whereRequest(sp, me),
     orderBy: [{ status: 'asc' }, { requestedAt: 'desc' }],
     take: 300,
     include: { requestedBy: { select: { id: true, name: true, username: true } }, confirmedBy: { select: { name: true, username: true } } },

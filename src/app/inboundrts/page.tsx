@@ -2,12 +2,12 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { CheckSquare, OctagonX, PlusCircle, ScanLine, Trash2 } from 'lucide-react';
+import { CheckSquare, FileDown, OctagonX, PlusCircle, ScanLine, Trash2 } from 'lucide-react';
 import { ActionBar, Cells, Chip, Empty, Field, FilterButton, Kebab, type KebabItem, Loading, TabLabel } from '@/components/ui';
 import ItemSelect from '@/components/ItemSelect';
 import { ReturManualModal, ReturModal } from '@/components/ReturModal';
 import { useUser } from '@/components/UserContext';
-import { api, alertErr, confirmBox, toastOk } from '@/lib/client';
+import { api, alertErr, confirmBox, downloadFile, toastOk } from '@/lib/client';
 import { CAN } from '@/lib/access';
 import { angka, tgl, tglJam } from '@/lib/format';
 import type { HasilCekRetur, PesananRetur, Rts, StockOption } from '@/lib/types';
@@ -33,25 +33,30 @@ function InboundRtsPage() {
   const [q, setQ] = useState('');
   const [kode, setKode] = useState('');
   const [mencari, setMencari] = useState(false);
+  const [mengekspor, setMengekspor] = useState(false);
   const [hasil, setHasil] = useState<HasilCekRetur | null>(null);
   const [buka, setBuka] = useState<Buka>(null);
   const input = useRef<HTMLInputElement>(null);
 
+  const filter = useCallback(() => {
+    const p = new URLSearchParams();
+    if (status) p.set('status', status);
+    if (q.trim()) p.set('q', q.trim());
+    if (itemKey) {
+      const [it, id] = itemKey.split(':');
+      p.set('itemType', it);
+      p.set('productId', id);
+    }
+    return p;
+  }, [status, itemKey, q]);
+
   const load = useCallback(async () => {
     try {
-      const p = new URLSearchParams();
-      if (status) p.set('status', status);
-      if (q.trim()) p.set('q', q.trim());
-      if (itemKey) {
-        const [it, id] = itemKey.split(':');
-        p.set('itemType', it);
-        p.set('productId', id);
-      }
-      setRows((await api<Rts[]>(`/api/rts?${p}`)).data);
+      setRows((await api<Rts[]>(`/api/rts?${filter()}`)).data);
     } catch (err) {
       alertErr(err);
     }
-  }, [status, itemKey, q]);
+  }, [filter]);
 
   useEffect(() => {
     const t = setTimeout(load, 250);
@@ -103,6 +108,18 @@ function InboundRtsPage() {
     void load();
   };
 
+  // Filter yang sama dipakai daftar di layar dan Export Excel
+  const eksport = async () => {
+    setMengekspor(true);
+    try {
+      await downloadFile(`/api/rts/export?${filter()}`, 'inbound-rts.xlsx');
+    } catch (err) {
+      alertErr(err);
+    } finally {
+      setMengekspor(false);
+    }
+  };
+
   const hapus = async (r: Rts) => {
     if (!(await confirmBox(`Hapus ${r.kode}?`, 'Stok belum berubah. Paketnya bisa di-scan lagi.', 'Ya, hapus'))) return;
     try {
@@ -127,19 +144,22 @@ function InboundRtsPage() {
       <ActionBar
         left={<TabLabel>Inbound RTS</TabLabel>}
         right={
-          <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0) + (q ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); setQ(''); }}>
-            <Field label="Cari"><input className="form-input" placeholder="No. resi / Order ID / penerima" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
-            <Field label="Produk / Hadiah">
-              <ItemSelect options={options} value={itemKey} onChange={setItemKey} emptyLabel="Semua produk & hadiah" />
-            </Field>
-            <Field label="Status">
-              <select className="form-input" value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="">Semua status</option>
-                <option value="PENDING">Pending</option>
-                <option value="APPROVED">Approved</option>
-              </select>
-            </Field>
-          </FilterButton>
+          <>
+            <button type="button" className="btn btn--secondary" onClick={eksport} disabled={mengekspor || !rows?.length}><FileDown size={16} /> {mengekspor ? 'Menyiapkan...' : 'Export Excel'}</button>
+            <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0) + (q ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); setQ(''); }}>
+              <Field label="Cari"><input className="form-input" placeholder="No. resi / Order ID / penerima" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
+              <Field label="Produk / Hadiah">
+                <ItemSelect options={options} value={itemKey} onChange={setItemKey} emptyLabel="Semua produk & hadiah" />
+              </Field>
+              <Field label="Status">
+                <select className="form-input" value={status} onChange={(e) => setStatus(e.target.value)}>
+                  <option value="">Semua status</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="APPROVED">Approved</option>
+                </select>
+              </Field>
+            </FilterButton>
+          </>
         }
       />
 

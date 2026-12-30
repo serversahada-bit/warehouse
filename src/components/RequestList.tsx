@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Ban, CheckSquare, PlusCircle, Trash2 } from 'lucide-react';
+import { Ban, CheckSquare, FileDown, PlusCircle, Trash2 } from 'lucide-react';
 import { ActionBar, FilterButton, Field, Loading, Empty, Chip, Kebab, type KebabItem, Cells } from './ui';
 import ItemSelect from './ItemSelect';
 import ApprovalModal from './ApprovalModal';
 import StockRequestModal from './StockRequestModal';
 import { useUser } from './UserContext';
-import { api, alertErr, toastOk, confirmBox } from '@/lib/client';
+import { api, alertErr, downloadFile, toastOk, confirmBox } from '@/lib/client';
 import { CAN } from '@/lib/access';
 import { angka, tglJam } from '@/lib/format';
 import { stockOptions, type Gift, type Product, type StockOption, type StockRequest } from '@/lib/types';
@@ -24,24 +24,29 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
   const [approving, setApproving] = useState<{ r: StockRequest; action: 'APPROVE' | 'REJECT' } | null>(null);
   const [menambah, setMenambah] = useState(false);
   const [gudang, setGudang] = useState('');
+  const [mengekspor, setMengekspor] = useState(false);
 
   const inbound = tipe === 'INBOUND';
   const label = inbound ? 'Inbound' : 'Outbound';
 
+  const filter = useCallback(() => {
+    const p = new URLSearchParams({ tipe });
+    if (status) p.set('status', status);
+    if (itemKey) {
+      const [it, id] = itemKey.split(':');
+      p.set('itemType', it);
+      p.set('productId', id);
+    }
+    return p;
+  }, [tipe, status, itemKey]);
+
   const load = useCallback(async () => {
     try {
-      const p = new URLSearchParams({ tipe });
-      if (status) p.set('status', status);
-      if (itemKey) {
-        const [it, id] = itemKey.split(':');
-        p.set('itemType', it);
-        p.set('productId', id);
-      }
-      setRows((await api<StockRequest[]>(`/api/requests?${p}`)).data);
+      setRows((await api<StockRequest[]>(`/api/requests?${filter()}`)).data);
     } catch (err) {
       alertErr(err);
     }
-  }, [tipe, status, itemKey]);
+  }, [filter]);
 
   useEffect(() => {
     void load();
@@ -59,6 +64,18 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
   const selesai = () => {
     void load();
     muatBarang(); // angka stok di form ikut terbaru
+  };
+
+  // Filter yang sama dipakai daftar di layar dan Export Excel
+  const eksport = async () => {
+    setMengekspor(true);
+    try {
+      await downloadFile(`/api/requests/export?${filter()}`, 'request.xlsx');
+    } catch (err) {
+      alertErr(err);
+    } finally {
+      setMengekspor(false);
+    }
   };
 
   const hapus = async (r: StockRequest) => {
@@ -98,20 +115,23 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
           </>
         }
         right={
-          <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); }}>
-            <Field label="Produk / Hadiah">
-              <ItemSelect options={options} value={itemKey} onChange={setItemKey} emptyLabel="Semua produk & hadiah" />
-            </Field>
-            <Field label="Status">
-              <select className="form-input" value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="">Semua status</option>
-                <option value="PENDING">Pending</option>
-                <option value="APPROVED">Approved</option>
-                <option value="PARTIALLY_APPROVED">Partially Approved</option>
-                <option value="REJECTED">Rejected</option>
-              </select>
-            </Field>
-          </FilterButton>
+          <>
+            <button type="button" className="btn btn--secondary" onClick={eksport} disabled={mengekspor || !rows?.length}><FileDown size={16} /> {mengekspor ? 'Menyiapkan...' : 'Export Excel'}</button>
+            <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); }}>
+              <Field label="Produk / Hadiah">
+                <ItemSelect options={options} value={itemKey} onChange={setItemKey} emptyLabel="Semua produk & hadiah" />
+              </Field>
+              <Field label="Status">
+                <select className="form-input" value={status} onChange={(e) => setStatus(e.target.value)}>
+                  <option value="">Semua status</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="APPROVED">Approved</option>
+                  <option value="PARTIALLY_APPROVED">Partially Approved</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+              </Field>
+            </FilterButton>
+          </>
         }
       />
 
