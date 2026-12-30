@@ -1,21 +1,11 @@
-import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/db';
 import { handle, ok, requireUser } from '@/lib/auth';
-import { isItemType } from '@/lib/pos';
+import { whereRetur } from '@/lib/filterStok';
 import { returInclude, simpanRetur, type InputRetur } from '@/lib/retur';
 
 export const GET = handle(async (req: Request) => {
   await requireUser('inboundrts');
-  const sp = new URL(req.url).searchParams;
-  const status = sp.get('status');
-  const productId = Number(sp.get('productId')) || undefined;
-  const itemType = sp.get('itemType');
-  const q = sp.get('q')?.trim();
-  const where: Prisma.ReturRtsWhereInput = {
-    ...(status === 'PENDING' || status === 'APPROVED' ? { status } : {}),
-    ...(isItemType(itemType) && productId ? { items: { some: { itemType, productId } } } : {}),
-    ...(q ? { OR: [{ noResi: { contains: q } }, { orderCode: { contains: q } }, { kode: { contains: q } }, { customerName: { contains: q } }] } : {}),
-  };
+  const where = whereRetur(new URL(req.url).searchParams);
   return ok(await prisma.returRts.findMany({ where, orderBy: [{ status: 'asc' }, { id: 'desc' }], take: 300, include: returInclude }));
 });
 
