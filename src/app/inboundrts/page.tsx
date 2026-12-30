@@ -31,6 +31,8 @@ function InboundRtsPage() {
   const [status, setStatus] = useState(sp.get('status') ?? '');
   const [itemKey, setItemKey] = useState('');
   const [q, setQ] = useState('');
+  const [dari, setDari] = useState('');
+  const [sampai, setSampai] = useState('');
   const [kode, setKode] = useState('');
   const [mencari, setMencari] = useState(false);
   const [mengekspor, setMengekspor] = useState(false);
@@ -41,6 +43,8 @@ function InboundRtsPage() {
   const filter = useCallback(() => {
     const p = new URLSearchParams();
     if (status) p.set('status', status);
+    if (dari) p.set('dari', dari);
+    if (sampai) p.set('sampai', sampai);
     if (q.trim()) p.set('q', q.trim());
     if (itemKey) {
       const [it, id] = itemKey.split(':');
@@ -48,7 +52,7 @@ function InboundRtsPage() {
       p.set('productId', id);
     }
     return p;
-  }, [status, itemKey, q]);
+  }, [status, itemKey, q, dari, sampai]);
 
   const load = useCallback(async () => {
     try {
@@ -146,7 +150,11 @@ function InboundRtsPage() {
         right={
           <>
             <button type="button" className="btn btn--secondary" onClick={eksport} disabled={mengekspor || !rows?.length}><FileDown size={16} /> {mengekspor ? 'Menyiapkan...' : 'Export Excel'}</button>
-            <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0) + (q ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); setQ(''); }}>
+            <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0) + (dari || sampai ? 1 : 0) + (q ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); setQ(''); setDari(''); setSampai(''); }}>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Tanggal RTS dari"><input type="date" className="form-input" max={sampai || undefined} value={dari} onChange={(e) => setDari(e.target.value)} /></Field>
+                <Field label="Sampai"><input type="date" className="form-input" min={dari || undefined} value={sampai} onChange={(e) => setSampai(e.target.value)} /></Field>
+              </div>
               <Field label="Cari"><input className="form-input" placeholder="No. resi / Order ID / penerima" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
               <Field label="Produk / Hadiah">
                 <ItemSelect options={options} value={itemKey} onChange={setItemKey} emptyLabel="Semua produk & hadiah" />
@@ -201,7 +209,7 @@ function InboundRtsPage() {
       {!rows ? (
         <Loading />
       ) : rows.length === 0 ? (
-        <Empty text={status || itemKey || q ? 'Tidak ada retur yang cocok dengan filter.' : 'Belum ada retur.'} />
+        <Empty text={status || itemKey || q || dari || sampai ? 'Tidak ada retur yang cocok dengan filter.' : 'Belum ada retur.'} />
       ) : (
         <div className="grid gap-4">
           {rows.map((r) => (

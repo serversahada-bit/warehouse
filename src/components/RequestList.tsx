@@ -21,6 +21,8 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
   const [status, setStatus] = useState(sp.get('status') ?? '');
   // Filter barang: "product:1" / "gift:30" (dari URL ?itemType=&productId=)
   const [itemKey, setItemKey] = useState(sp.get('productId') ? `${sp.get('itemType') === 'gift' ? 'gift' : 'product'}:${sp.get('productId')}` : '');
+  const [dari, setDari] = useState('');
+  const [sampai, setSampai] = useState('');
   const [approving, setApproving] = useState<{ r: StockRequest; action: 'APPROVE' | 'REJECT' } | null>(null);
   const [menambah, setMenambah] = useState(false);
   const [gudang, setGudang] = useState('');
@@ -32,13 +34,15 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
   const filter = useCallback(() => {
     const p = new URLSearchParams({ tipe });
     if (status) p.set('status', status);
+    if (dari) p.set('dari', dari);
+    if (sampai) p.set('sampai', sampai);
     if (itemKey) {
       const [it, id] = itemKey.split(':');
       p.set('itemType', it);
       p.set('productId', id);
     }
     return p;
-  }, [tipe, status, itemKey]);
+  }, [tipe, status, itemKey, dari, sampai]);
 
   const load = useCallback(async () => {
     try {
@@ -117,7 +121,11 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
         right={
           <>
             <button type="button" className="btn btn--secondary" onClick={eksport} disabled={mengekspor || !rows?.length}><FileDown size={16} /> {mengekspor ? 'Menyiapkan...' : 'Export Excel'}</button>
-            <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); }}>
+            <FilterButton active={(status ? 1 : 0) + (itemKey ? 1 : 0) + (dari || sampai ? 1 : 0)} onReset={() => { setStatus(''); setItemKey(''); setDari(''); setSampai(''); }}>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Tanggal Req dari"><input type="date" className="form-input" max={sampai || undefined} value={dari} onChange={(e) => setDari(e.target.value)} /></Field>
+                <Field label="Sampai"><input type="date" className="form-input" min={dari || undefined} value={sampai} onChange={(e) => setSampai(e.target.value)} /></Field>
+              </div>
               <Field label="Produk / Hadiah">
                 <ItemSelect options={options} value={itemKey} onChange={setItemKey} emptyLabel="Semua produk & hadiah" />
               </Field>
@@ -138,7 +146,7 @@ export default function RequestList({ tipe }: { tipe: 'INBOUND' | 'OUTBOUND' }) 
       {!rows ? (
         <Loading />
       ) : rows.length === 0 ? (
-        <Empty text={`Belum ada ${label.toLowerCase()} request.`} />
+        <Empty text={status || itemKey || dari || sampai ? 'Tidak ada request yang cocok dengan filter.' : `Belum ada ${label.toLowerCase()} request.`} />
       ) : (
         <div className="grid gap-4">
           {rows.map((r) => (
